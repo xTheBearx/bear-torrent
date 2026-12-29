@@ -84,10 +84,12 @@ jobs:
           $key = 'HKCU:\Software\Classes\BearTorrent.Magnet\shell\open\command'
           powershell -ExecutionPolicy Bypass -File integration\install.ps1
           if (-not (Test-Path $exe)) { throw 'The program was not installed' }
+          $type = 'HKCU:\Software\Classes\.torrent'
+          if ((Get-Item $type).GetValue('') -ne 'BearTorrent.Torrent') { throw 'Torrent files were not registered' }
           if ((Get-Item $key).GetValue('') -ne "`"$exe`" `"%1`"") { throw 'Magnet links were not registered' }
           powershell -ExecutionPolicy Bypass -File integration\uninstall.ps1
           if ($LASTEXITCODE) { throw 'The uninstaller failed' }
-          if ((Test-Path $exe) -or (Test-Path $key)) { throw 'The uninstaller left something behind' }
+          if ((Test-Path $exe) -or (Test-Path $key) -or (Test-Path $type)) { throw 'The uninstaller left something behind' }
 
       - name: Package
         run: |
@@ -123,6 +125,7 @@ jobs:
           $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Bear Torrent.lnk"
           $command = 'HKCU:\Software\Classes\BearTorrent.Magnet\shell\open\command'
           $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BearTorrent'
+          $type = 'HKCU:\Software\Classes\.torrent'
           function Install {
             $run = Start-Process "$PWD\$env:NAME-setup.exe" /S -Wait -PassThru
             if ($run.ExitCode) { throw "Setup failed: $($run.ExitCode)" }
@@ -130,10 +133,11 @@ jobs:
               if (-not (Test-Path $path)) { throw "Setup did not create $path" }
             }
             if ((Get-Item $command).GetValue('') -ne "`"$exe`" `"%1`"") { throw 'Wrong magnet command' }
+            if ((Get-Item $type).GetValue('') -ne 'BearTorrent.Torrent') { throw 'Torrent files were not taken' }
             if ((Get-FileHash $exe).Hash -ne (Get-FileHash target\release\bear-torrent.exe).Hash) { throw 'Wrong program' }
           }
           function Test-Removed {
-            foreach ($path in $exe, (Split-Path $exe), $link, $command, $entry) {
+            foreach ($path in $exe, (Split-Path $exe), $link, $command, $entry, $type) {
               if (Test-Path $path) { throw "Uninstalling left $path" }
             }
           }
@@ -146,6 +150,15 @@ jobs:
           powershell -ExecutionPolicy Bypass -File integration\uninstall.ps1
           if ($LASTEXITCODE) { throw 'The uninstall script failed' }
           Test-Removed
+
+          # Another app that opens .torrent files keeps them, before and after.
+          New-Item "$type" -Value 'Other.Torrent' -Force | Out-Null
+          New-Item 'HKCU:\Software\Classes\Other.Torrent\shell\open\command' -Value 'other.exe "%1"' -Force | Out-Null
+          Start-Process "$PWD\$env:NAME-setup.exe" /S -Wait
+          if ((Get-Item $type).GetValue('') -ne 'Other.Torrent') { throw 'Setup took .torrent from another app' }
+          Start-Process "$(Split-Path $exe)\uninstall.exe" "/S _?=$(Split-Path $exe)" -Wait
+          if ((Get-Item $type).GetValue('') -ne 'Other.Torrent') { throw 'Uninstalling broke another app' }
+          if (Test-Path "$type\OpenWithProgids") { throw 'Uninstalling left an entry' }
 
       - name: Build the Linux packages
         if: matrix.kind == 'linux'

@@ -15,7 +15,7 @@ Download the file for your system from the [latest release](https://github.com/x
 
 The Windows files are not code-signed, so Windows may warn you. The zip holds the program without an installer. Uninstall from Windows Settings, or with `sudo apt remove bear-torrent` or `sudo dnf remove bear-torrent`. Downloads and settings are kept.
 
-If another app opens magnet links, choose Bear Torrent under Default apps on Windows, or run `xdg-mime default bear-torrent.desktop x-scheme-handler/magnet` on Linux.
+Bear Torrent opens magnet links and `.torrent` files if no other app does. Otherwise, choose Bear Torrent under Default apps on Windows, or run `xdg-mime default bear-torrent.desktop x-scheme-handler/magnet` on Linux.
 
 ## Install from source
 

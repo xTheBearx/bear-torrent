@@ -25,6 +25,17 @@ if (-not (Test-Path "HKCU:\$classes\magnet") -and -not (Test-Path "HKLM:\$classe
     Set-BearValue "$classes\magnet" 'URL Protocol' ''
     Set-BearValue "$classes\magnet\shell\open\command" '' $command
 }
+# The same for .torrent files. An entry left by a removed app does not count.
+Set-BearValue "$classes\.torrent\OpenWithProgids" 'BearTorrent.Torrent' ''
+$root = [Microsoft.Win32.Registry]::ClassesRoot
+function Get-ClassDefault([string]$Path) {
+    $key = $root.OpenSubKey($Path)
+    if ($key) { try { [string]$key.GetValue('') } finally { $key.Dispose() } }
+}
+$owner = Get-ClassDefault '.torrent'
+if (-not $owner -or -not (Get-ClassDefault "$owner\shell\open\command")) {
+    Set-BearValue "$classes\.torrent" '' 'BearTorrent.Torrent'
+}
 Set-BearValue $cap 'ApplicationName' 'Bear Torrent'
 Set-BearValue $cap 'ApplicationDescription' 'Open magnet links and BitTorrent files'
 Set-BearValue "$cap\URLAssociations" 'magnet' 'BearTorrent.Magnet'

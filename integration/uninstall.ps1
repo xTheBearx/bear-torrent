@@ -34,6 +34,23 @@ if ($key) {
         $user.DeleteSubKeyTree($magnet, $false)
     }
 }
+$type = 'Software\Classes\.torrent'
+$key = $user.OpenSubKey($type, $true)
+if ($key) {
+    try { if ($key.GetValue('') -eq 'BearTorrent.Torrent') { $key.DeleteValue('', $false) } } finally { $key.Dispose() }
+}
+$key = $user.OpenSubKey("$type\OpenWithProgids", $true)
+if ($key) {
+    try { $key.DeleteValue('BearTorrent.Torrent', $false) } finally { $key.Dispose() }
+}
+# Keep these keys if another app uses them.
+foreach ($path in @("$type\OpenWithProgids", $type)) {
+    $key = $user.OpenSubKey($path)
+    if ($key) {
+        try { $empty = -not $key.SubKeyCount -and -not $key.ValueCount } finally { $key.Dispose() }
+        if ($empty) { $user.DeleteSubKey($path, $false) }
+    }
+}
 foreach ($path in @('Software\Classes\BearTorrent.Magnet', 'Software\Classes\BearTorrent.Torrent', 'Software\BearTorrent')) {
     $user.DeleteSubKeyTree($path, $false)
 }

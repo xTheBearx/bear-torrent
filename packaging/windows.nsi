@@ -91,6 +91,16 @@ Section "Install"
     WriteRegStr HKCU "${CLASSES}\magnet" "URL Protocol" ""
     WriteRegStr HKCU "${CLASSES}\magnet\shell\open\command" "" '"$INSTDIR\bear-torrent.exe" "%1"'
   ${EndIf}
+  ; The same for .torrent files. An entry left by a removed app does not count.
+  WriteRegStr HKCU "${CLASSES}\.torrent\OpenWithProgids" "BearTorrent.Torrent" ""
+  ReadRegStr $0 HKCR ".torrent" ""
+  StrCpy $1 ""
+  ${If} $0 != ""
+    ReadRegStr $1 HKCR "$0\shell\open\command" ""
+  ${EndIf}
+  ${If} $1 == ""
+    WriteRegStr HKCU "${CLASSES}\.torrent" "" "BearTorrent.Torrent"
+  ${EndIf}
   WriteRegStr HKCU "${CAPABILITIES}" "ApplicationName" "${NAME}"
   WriteRegStr HKCU "${CAPABILITIES}" "ApplicationDescription" "Open magnet links and BitTorrent files"
   WriteRegStr HKCU "${CAPABILITIES}\URLAssociations" "magnet" "BearTorrent.Magnet"
@@ -119,6 +129,13 @@ Section "Uninstall"
   ${If} $0 == '"$INSTDIR\bear-torrent.exe" "%1"'
     DeleteRegKey HKCU "${CLASSES}\magnet"
   ${EndIf}
+  ReadRegStr $0 HKCU "${CLASSES}\.torrent" ""
+  ${If} $0 == "BearTorrent.Torrent"
+    DeleteRegValue HKCU "${CLASSES}\.torrent" ""
+  ${EndIf}
+  DeleteRegValue HKCU "${CLASSES}\.torrent\OpenWithProgids" "BearTorrent.Torrent"
+  DeleteRegKey /ifempty HKCU "${CLASSES}\.torrent\OpenWithProgids"
+  DeleteRegKey /ifempty HKCU "${CLASSES}\.torrent"
   DeleteRegKey HKCU "${CLASSES}\BearTorrent.Magnet"
   DeleteRegKey HKCU "${CLASSES}\BearTorrent.Torrent"
   DeleteRegKey HKCU "Software\BearTorrent"
