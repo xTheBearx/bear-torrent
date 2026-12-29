@@ -102,16 +102,22 @@ The names of trackers are looked up the way your system is set up, so check that
 
 ## Protection against harmful links and torrents
 
-A torrent is written by a stranger. Bear Torrent refuses or limits these before anything is saved:
+**Bear Torrent does not scan files for malware.** A file can match the torrent's checksums and still be harmful. Review the file list before you start, untick anything you don't want and scan unfamiliar files before opening them.
 
-- **Links:** only a valid hash and usable trackers are kept from a magnet. Torrent files on network paths are refused, because opening one can send your Windows login to its owner.
-- **Damaged torrents:** impossible sizes, missing checksums and oversized or deeply nested files are refused.
-- **File names:** names that leave the chosen folder, hide characters, reverse text, clash with each other, or start with a dot at the top level are refused. On Windows, so are device names, drive letters and hidden streams.
-- **Your files:** the app does not write through links, does not replace a file larger than the torrent's own, and asks before changing any file that is already there.
-- **Programs:** the review lists files that can run code first, and warns about ones disguised as something else, such as `photo.jpg.exe`. On Windows and macOS, downloads are marked as coming from the internet so that the system can warn you. Nothing is launched automatically.
-- **Trackers:** at most 50 are used. Replies are limited to 2 MiB and requests to one a minute. Addresses on your own computer or network only receive a plain `/announce` request, including after a redirect or name lookup.
-
-The app cannot tell whether a program or document is safe, so scan files that you do not trust. Peers can still direct the app to connect to other addresses, including on your network, but only with a BitTorrent greeting. Your IP address is visible to peers and trackers. With a VPN they see its address instead, which is why the app asks for one.
+| Risk | What Bear Torrent does |
+|---|---|
+| Unsafe links | Keeps only a valid torrent hash and supported trackers from a magnet. Rejects network paths to `.torrent` files to avoid exposing Windows login details. |
+| Malformed torrents | Rejects invalid sizes, missing checksums and excessively nested metadata. |
+| Excessive resource use | Limits local `.torrent` files to 16 MiB and torrents to 100,000 files. The 16 MiB limit applies only to metadata. |
+| Files written outside the download folder | Blocks paths that escape the chosen folder and refuses to write through symbolic links in the torrent's paths. |
+| Conflicting or deceptive names | Rejects duplicate paths, file and folder conflicts, characters that hide or reorder text and top-level names starting with a dot. On Windows, it also blocks device names, drive letters and alternate data streams. |
+| Accidental overwrites | Asks before reusing existing files and refuses to overwrite a file larger than the torrent specifies. Resuming can replace parts that fail verification. |
+| Files that can run code | Lists risky extensions first and flags programs, scripts and macro-enabled documents. Warns separately about disguised programs such as `photo.jpg.exe`. |
+| Automatic execution | Never launches downloaded files automatically. Marks downloads as coming from the internet on supported Windows filesystems and enables quarantine in the macOS app. |
+| Corrupted downloads | Checks downloaded pieces against the hashes in the torrent. |
+| Abusive trackers | Uses at most 50 trackers per torrent and caps HTTP and HTTPS replies at 2 MiB. Trackers cannot request updates more often than once a minute. |
+| Requests to the local network | Allows only the plain `/announce` path for local HTTP and HTTPS trackers, including after name lookups and redirects. Peers can still direct the app to send a BitTorrent greeting to local addresses. |
+| IP address exposure | Uses a [VPN by default](#vpn-only) and pauses transfers if it disconnects. Peers and trackers see the VPN's IP address. If you allow any network, they may see your own. |
 
 ## Local checks
 
