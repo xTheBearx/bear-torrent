@@ -36,7 +36,7 @@ To uninstall, close the app and run `.\integration\uninstall.ps1`. Downloads and
 
 ### Linux
 
-Use a graphical session with OpenGL, a file dialogue portal, and xdg-utils. Debian and Ubuntu build packages include build-essential, pkg-config and cmake.
+Use a graphical session with OpenGL, a file dialogue portal, and xdg-utils. Debian and Ubuntu build packages include build-essential, pkg-config, cmake and libdbus-1-dev. Fedora calls the last one dbus-devel.
 
 ```sh
 cargo build --release --locked
@@ -52,16 +52,19 @@ To uninstall, run `bash integration/uninstall.sh`. Downloads and settings are ke
 1. Click a magnet link. Choose Bear Torrent or the system handler if prompted. If Firefox remembers another app, look for magnet under Settings → General → Applications and change its action.
 2. For .torrent links, open the downloaded file with Bear Torrent. You can also drag the saved file into the app.
 3. Check the link, choose a destination and click **Review torrent** (or press Enter in the link box). For magnets, this contacts trackers and peers to fetch the details.
-4. Check the name, files, size and free space, then click **Start download**. Nothing is saved before this step. No browser extension or local HTTP service is required.
+4. Check the name, files, size and free space. Untick files you do not want, then click **Start download**. Nothing is saved before this step. No browser extension or local HTTP service is required.
 
 To test just the handoff, open [the local test page](integration/check.html) from disk and click the sample link. Close the window without starting the dummy transfer.
 
 ## Transfer behavior
 
-- BitTorrent v1 and hybrid magnets with a v1 hash are supported. The app retains the hash and HTTP, HTTPS or UDP trackers. Other trackers, such as WebSocket ones, are skipped. Optional magnet parameters such as file selections and web seeds are discarded. The entire torrent is downloaded.
-- The default folder is Bear Torrent under Downloads. The app remembers the folder, seeding choice and theme. The theme is dark until you change it under **Theme**. Pick a dedicated folder for untrusted content. Local torrent metadata is limited to 16 MiB.
+- BitTorrent v1 and hybrid magnets with a v1 hash are supported. The app retains the hash and HTTP, HTTPS or UDP trackers. Other trackers, such as WebSocket ones, are skipped. Optional magnet parameters such as file selections and web seeds are discarded.
+- All files are chosen unless you untick them on the review screen. The box at the top chooses all or none. Files you leave out are never created or changed. Some data next to the chosen files is downloaded too, because torrents are checked in blocks, and is kept in a temporary file until the transfer ends. The choice is not remembered after the window closes.
+- Download and upload speed can be limited before or during a transfer. The limits are remembered, and apply to each window separately.
+- The default folder is Bear Torrent under Downloads. The app remembers the folder, seeding choice, speed limits and theme. The theme is dark until you change it under **Theme**. Pick a dedicated folder for untrusted content. Local torrent metadata is limited to 16 MiB.
 - Pause and resume within the same window. Stop keeps partial files. To continue later, reopen the same source and select the same folder. The review screen reports files that are already there. Tick the box to confirm that they are from an earlier download, then choose **Resume download**, which checks them and overwrites any parts that do not match. Avoid running the same download twice in one folder.
-- Peers and trackers can see your IP. Pieces can upload during download. Seeding after completion is opt-in. Closing the window ends the transfer. There is no background queue.
+- Peers and trackers can see your IP. Pieces can upload during download. Seeding after completion is opt-in. Closing the window ends the transfer. There is no background queue. If a download is not finished, the app asks before closing.
+- When a download finishes or fails while you are using another window, a desktop notification appears. On Windows this needs the setup program or the install script. Without them, only the taskbar button flashes.
 
 ## Protection against harmful links and torrents
 
@@ -85,7 +88,7 @@ cargo test --locked -p librqbit-tracker-comms --lib
 bash integration/test-linux.sh
 ```
 
-The Rust tests generate a torrent, use a loopback seed with DHT disabled, compare the downloaded bytes for both inputs, repair a damaged file, and exercise pause, resume and stop while seeding. They also try thousands of damaged links and a set of hostile file names. The tracker tests cover endless replies and redirects into the local network. The Linux script needs gio and xdg-mime. It uses temporary settings and checks that a link reaches the handler as one argument, then checks that uninstalling cleans up.
+The Rust tests generate a torrent, use a loopback seed with DHT disabled, compare the downloaded bytes for both inputs, repair a damaged file, and exercise pause, resume and stop while seeding. They download parts of a torrent and check that nothing else is touched, and measure and change a speed limit. They also try thousands of damaged links and a set of hostile file names. The tracker tests cover endless replies and redirects into the local network. The Linux script needs gio and xdg-mime. It uses temporary settings and checks that a link reaches the handler as one argument, then checks that uninstalling cleans up.
 
 ## Publish a release
 

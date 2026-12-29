@@ -1,5 +1,12 @@
 Bear Torrent is a small desktop BitTorrent client for Windows and Linux. See the README for what it does and how it protects you from harmful links and torrents.
 
+## New in 0.2.0
+
+- Choose which files to download on the review screen. The others are never created.
+- Limit the download and upload speed, before or during a transfer.
+- Get a notification when a download finishes or fails while you are doing something else.
+- The app asks before closing during a download.
+
 ## Download
 
 | System | File |

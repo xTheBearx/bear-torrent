@@ -53,6 +53,8 @@ VIAddVersionKey LegalCopyright ""
   ${EndIf}
 !macroend
 
+!define NOTIFICATIONS "${CLASSES}\AppUserModelId\BearTorrent"
+
 !macro RegisterType KIND
   WriteRegStr HKCU "${CLASSES}\BearTorrent.${KIND}" "" "${NAME} (${KIND})"
   WriteRegStr HKCU "${CLASSES}\BearTorrent.${KIND}\DefaultIcon" "" '"$INSTDIR\bear-torrent.exe",0'
@@ -78,6 +80,7 @@ Section "Install"
   !insertmacro DeleteProgram
   SetOutPath "$INSTDIR"
   File "/oname=bear-torrent.exe" "${BINARY}"
+  File "..\assets\bear-torrent.png"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\bear-torrent.exe"
 
@@ -107,6 +110,10 @@ Section "Install"
   WriteRegStr HKCU "${CAPABILITIES}\FileAssociations" ".torrent" "BearTorrent.Torrent"
   WriteRegStr HKCU "Software\RegisteredApplications" "${NAME}" "${CAPABILITIES}"
 
+  ; Windows shows notifications only from apps it knows.
+  WriteRegStr HKCU "${NOTIFICATIONS}" "DisplayName" "${NAME}"
+  WriteRegStr HKCU "${NOTIFICATIONS}" "IconUri" "$INSTDIR\bear-torrent.png"
+
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\bear-torrent.exe"
@@ -122,6 +129,7 @@ SectionEnd
 ; Downloads and settings are kept.
 Section "Uninstall"
   !insertmacro DeleteProgram
+  Delete "$INSTDIR\bear-torrent.png"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${NAME}.lnk"
@@ -139,6 +147,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "${CLASSES}\BearTorrent.Magnet"
   DeleteRegKey HKCU "${CLASSES}\BearTorrent.Torrent"
   DeleteRegKey HKCU "Software\BearTorrent"
+  DeleteRegKey HKCU "${NOTIFICATIONS}"
   DeleteRegValue HKCU "Software\RegisteredApplications" "${NAME}"
   DeleteRegKey HKCU "${UNINSTALL}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'

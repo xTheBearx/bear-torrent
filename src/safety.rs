@@ -123,17 +123,12 @@ pub fn check_paths(paths: &[Vec<String>], windows: bool) -> Result<()> {
 }
 
 /// The engine keeps every file open. Most Linux systems allow 1024 until asked
-/// for more. Refuse what still would not fit before any file is created.
+/// for more. This is how many a torrent can use.
 #[cfg(unix)]
-pub fn check_open_files(count: usize) -> Result<()> {
+pub fn most_open_files() -> usize {
     const SPARE: u64 = 256; // Peers, trackers and the window itself.
     let limit = rlimit::increase_nofile_limit(MAX_FILES as u64 + SPARE).unwrap_or(1024);
-    let most = limit.saturating_sub(SPARE);
-    ensure!(
-        count as u64 <= most,
-        "This torrent has {count} files, but this system lets the app open only {most}."
-    );
-    Ok(())
+    limit.saturating_sub(SPARE).try_into().unwrap_or(usize::MAX)
 }
 
 /// Look at what is already on disk without following links. Returns the

@@ -45,7 +45,7 @@ jobs:
 
       - name: Install Linux tools
         if: matrix.kind == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y xdg-utils libglib2.0-bin desktop-file-utils rpm
+        run: sudo apt-get update && sudo apt-get install -y xdg-utils libglib2.0-bin desktop-file-utils rpm pkg-config libdbus-1-dev
 
       - name: Check
         run: |
@@ -123,10 +123,11 @@ jobs:
           $command = 'HKCU:\Software\Classes\BearTorrent.Magnet\shell\open\command'
           $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BearTorrent'
           $type = 'HKCU:\Software\Classes\.torrent'
+          $notes = 'HKCU:\Software\Classes\AppUserModelId\BearTorrent'
           function Install {
             $run = Start-Process "$PWD\$env:NAME-setup.exe" /S -Wait -PassThru
             if ($run.ExitCode) { throw "Setup failed: $($run.ExitCode)" }
-            foreach ($path in $exe, $link, $command, $entry) {
+            foreach ($path in $exe, $link, $command, $entry, $notes) {
               if (-not (Test-Path $path)) { throw "Setup did not create $path" }
             }
             if ((Get-Item $command).GetValue('') -ne "`"$exe`" `"%1`"") { throw 'Wrong magnet command' }
@@ -134,7 +135,7 @@ jobs:
             if ((Get-FileHash $exe).Hash -ne (Get-FileHash target\release\bear-torrent.exe).Hash) { throw 'Wrong program' }
           }
           function Test-Removed {
-            foreach ($path in $exe, (Split-Path $exe), $link, $command, $entry, $type) {
+            foreach ($path in $exe, (Split-Path $exe), $link, $command, $entry, $type, $notes) {
               if (Test-Path $path) { throw "Uninstalling left $path" }
             }
           }

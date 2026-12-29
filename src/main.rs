@@ -1,18 +1,40 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod notify;
 mod safety;
 mod source;
+mod storage;
 mod theme;
 mod transfer;
 
 use eframe::egui::{self, RichText};
 use safety::Risk;
 use std::{
+    collections::HashSet,
+    num::NonZeroU32,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use theme::{banner, bar, bold, card, colors, heading, pill, primary, progress, step, Tone};
-use transfer::{Action, Phase, Progress, Review, Transfer};
+use transfer::{Action, Limits, Phase, Progress, Review, Transfer};
+
+const MIB: u32 = 1024 * 1024;
+/// The speed limits offered, in bytes per second. The engine sends blocks of 16 KiB,
+/// so it needs at least that.
+const SPEEDS: [u32; 8] = [
+    100 * 1024,
+    250 * 1024,
+    500 * 1024,
+    MIB,
+    2 * MIB,
+    5 * MIB,
+    10 * MIB,
+    20 * MIB,
+];
 
 struct Client {
     source: String,
@@ -22,7 +44,22 @@ struct Client {
     focus_source: bool,
     /// The user agreed to replace files that are already there.
     overwrite: bool,
+    /// Files in the torrent that the user does not want.
+    skipped: HashSet<usize>,
+    limits: Limits,
+    closing: Closing,
+    /// The user is looking at this window.
+    focused: Arc<AtomicBool>,
     theme: egui::ThemePreference,
+}
+
+/// Closing the window ends the download, so ask first.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+enum Closing {
+    #[default]
+    No,
+    Asking,
+    Agreed,
 }
 
 fn size(bytes: u64) -> String {
@@ -58,6 +95,44 @@ fn count(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
+fn speed(limit: Option<NonZeroU32>) -> String {
+    match limit.map(NonZeroU32::get) {
+        None => "No limit".into(),
+        Some(n) if n < MIB => format!("{} KiB/s", n / 1024),
+        Some(n) => format!("{} MiB/s", n / MIB),
+    }
+}
+
+/// A saved limit, if it is one of those offered.
+fn saved_speed(text: Option<String>) -> Option<NonZeroU32> {
+    let n = text?.parse().ok()?;
+    SPEEDS.contains(&n).then(|| NonZeroU32::new(n))?
+}
+
+/// Returns true when a limit changes.
+fn limits_row(ui: &mut egui::Ui, limits: &mut Limits) -> bool {
+    let before = *limits;
+    ui.horizontal(|ui| {
+        for (name, limit) in [("Download", &mut limits.down), ("Upload", &mut limits.up)] {
+            let label = ui.label(name);
+            egui::ComboBox::from_id_salt(name)
+                .selected_text(speed(*limit))
+                .width(104.)
+                .height(320.)
+                .show_ui(ui, |ui| {
+                    let offered = SPEEDS.into_iter().map(NonZeroU32::new);
+                    for choice in std::iter::once(None).chain(offered) {
+                        ui.selectable_value(limit, choice, speed(choice));
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+            ui.add_space(12.);
+        }
+    });
+    *limits != before
+}
+
 /// One line that shortens to fit and shows the full path on hover.
 fn path_label(ui: &mut egui::Ui, path: &Path) {
     let text = path.display().to_string();
@@ -78,7 +153,7 @@ fn shorten(text: &str, max: usize) -> String {
     format!("{start}…{rest}")
 }
 
-fn file_table(ui: &mut egui::Ui, plan: &Review) {
+fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
     let p = colors(ui);
     egui::Frame::new()
         .fill(p.panel)
@@ -92,14 +167,14 @@ fn file_table(ui: &mut egui::Ui, plan: &Review) {
                 .layout_no_wrap("0".into(), mono, p.text)
                 .size()
                 .x;
-            let fits = ((width - 234.) / letter).max(20.) as usize;
+            let fits = ((width - 258.) / letter).max(20.) as usize;
             let row = |ui: &mut egui::Ui, height, cells: [RichText; 3], full: &str| {
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
                 let inner = rect.shrink2(egui::vec2(8., 0.));
                 let (size, note) = (inner.right() - 210., inner.right() - 126.);
                 let ends = [size - 8., note - 8., inner.right()];
-                let starts = [inner.left(), size, note];
+                let starts = [inner.left() + 24., size, note];
                 for ((cell, x0), x1) in cells.into_iter().zip(starts).zip(ends) {
                     let area = egui::Rect::from_x_y_ranges(x0..=x1, rect.y_range());
                     let layout = egui::Layout::left_to_right(egui::Align::Center);
@@ -109,7 +184,8 @@ fn file_table(ui: &mut egui::Ui, plan: &Review) {
                         label.on_hover_text(full);
                     }
                 }
-                rect
+                let tick = egui::Rect::from_min_size(rect.min, egui::vec2(32., height));
+                (rect, tick.with_min_x(inner.left()))
             };
             let head = |t: &str| {
                 RichText::new(t)
@@ -117,7 +193,21 @@ fn file_table(ui: &mut egui::Ui, plan: &Review) {
                     .extra_letter_spacing(1.)
                     .color(p.muted)
             };
-            let top = row(ui, 24., [head("File"), head("Size"), head("Note")], "");
+            let (top, tick) = row(ui, 24., [head("File"), head("Size"), head("Note")], "");
+            let mut all = skipped.is_empty();
+            let some = !all && skipped.len() < plan.files.len();
+            let every = egui::Checkbox::without_text(&mut all).indeterminate(some);
+            if ui
+                .put(tick, every)
+                .on_hover_text("Choose all or none")
+                .clicked()
+            {
+                // From a partial choice, the first click chooses everything.
+                skipped.clear();
+                if !all && !some {
+                    skipped.extend(plan.files.iter().map(|f| f.id));
+                }
+            }
             ui.painter()
                 .hline(top.x_range(), top.bottom(), egui::Stroke::new(1., p.border));
             egui::ScrollArea::vertical()
@@ -132,21 +222,51 @@ fn file_table(ui: &mut egui::Ui, plan: &Review) {
                             (None, true) => ("Already here", p.muted),
                             (None, false) => ("", p.muted),
                         };
+                        let mut wanted = !skipped.contains(&file.id);
+                        let shade = |c| if wanted { c } else { p.muted };
                         let cells = [
                             RichText::new(shorten(&file.name, fits))
                                 .monospace()
-                                .color(p.file),
-                            RichText::new(size(file.len)),
-                            RichText::new(note).color(color),
+                                .color(shade(p.file)),
+                            RichText::new(size(file.len)).color(shade(p.text)),
+                            RichText::new(note).color(shade(color)),
                         ];
-                        row(ui, 22., cells, &file.name);
+                        let (_, tick) = row(ui, 22., cells, &file.name);
+                        let tick = ui.put(tick, egui::Checkbox::without_text(&mut wanted));
+                        tick.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::CheckBox,
+                                true,
+                                wanted,
+                                &file.name,
+                            )
+                        });
+                        if tick.clicked() {
+                            if wanted {
+                                skipped.remove(&file.id);
+                            } else {
+                                skipped.insert(file.id);
+                            }
+                        }
                     }
                 });
         });
 }
 
-fn review_panel(ui: &mut egui::Ui, plan: &Review, folder: &Path, overwrite: &mut bool) {
-    let mut facts = format!("{} · {}", count(plan.files.len(), "file"), size(plan.total));
+fn review_panel(
+    ui: &mut egui::Ui,
+    plan: &Review,
+    folder: &Path,
+    overwrite: &mut bool,
+    skipped: &mut HashSet<usize>,
+) {
+    let choice = plan.choice(skipped);
+    let mut facts = if skipped.is_empty() {
+        count(choice.files, "file")
+    } else {
+        format!("{} of {}", choice.files, count(plan.files.len(), "file"))
+    };
+    facts += &format!(" · {}", size(choice.bytes));
     if let Some(free) = plan.free {
         facts += &format!(" · {} free on this disk", size(free));
     }
@@ -155,7 +275,10 @@ fn review_panel(ui: &mut egui::Ui, plan: &Review, folder: &Path, overwrite: &mut
         ui.label("Save to");
         path_label(ui, folder);
     });
-    let risky = |risk| plan.files.iter().filter(|f| f.risk == Some(risk)).count();
+    let risky = |risk| {
+        let chosen = plan.files.iter().filter(|f| !skipped.contains(&f.id));
+        chosen.filter(|f| f.risk == Some(risk)).count()
+    };
     match (risky(Risk::Disguised), risky(Risk::Program)) {
         (0, 0) => {}
         (0, n) => banner(
@@ -182,18 +305,25 @@ fn review_panel(ui: &mut egui::Ui, plan: &Review, folder: &Path, overwrite: &mut
             |_| {},
         ),
     }
-    if let Some(free) = plan.free.filter(|free| *free < plan.needed) {
+    if let Some(free) = plan.free.filter(|free| *free < choice.needed) {
         let text = format!(
             "Not enough disk space: {} needed, {} free.",
-            size(plan.needed),
+            size(choice.needed),
             size(free)
         );
         banner(ui, Tone::Warning, &text, |_| {});
     }
-    if plan.existing > 0 {
+    if let Some(most) = plan.most.filter(|most| *most < choice.files) {
+        let text = format!(
+            "This system lets the app download only {} at once. Choose fewer.",
+            count(most, "file")
+        );
+        banner(ui, Tone::Warning, &text, |_| {});
+    }
+    if choice.existing > 0 {
         let text = format!(
             "{} already in this folder. Parts that do not match this torrent will be replaced.",
-            count(plan.existing, "file")
+            count(choice.existing, "file")
         );
         banner(ui, Tone::Warning, &text, |ui| {
             ui.checkbox(
@@ -202,7 +332,7 @@ fn review_panel(ui: &mut egui::Ui, plan: &Review, folder: &Path, overwrite: &mut
             );
         });
     }
-    file_table(ui, plan);
+    file_table(ui, plan, skipped);
 }
 
 /// Buttons for the current step, and what they mean.
@@ -213,12 +343,75 @@ struct Buttons {
 }
 
 impl Client {
-    fn begin(&mut self) {
+    fn begin(&mut self, ctx: &egui::Context) {
+        let (ctx, focused) = (ctx.clone(), self.focused.clone());
+        let tell = move |news| {
+            if !focused.load(Ordering::Relaxed) {
+                let flash = egui::UserAttentionType::Informational;
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(flash));
+                notify::show(news);
+            }
+            ctx.request_repaint();
+        };
         self.active = Some(transfer::start(
             self.source.clone(),
             self.folder.clone(),
             self.seed,
+            self.limits,
+            tell,
         ));
+    }
+
+    /// Closing now would cut a download short.
+    fn unfinished(&self) -> bool {
+        self.active.as_ref().is_some_and(|t| {
+            let p = t.progress.borrow();
+            !p.finished && matches!(p.phase, Phase::Active | Phase::Paused)
+        })
+    }
+
+    /// Whether to go on closing. Asking to close again while the question is open is
+    /// an answer too.
+    fn may_close(&mut self) -> bool {
+        if self.closing == Closing::No && self.unfinished() {
+            self.closing = Closing::Asking;
+            return false;
+        }
+        true
+    }
+
+    fn close_question(&mut self, ctx: &egui::Context) {
+        if self.closing != Closing::Asking {
+            return;
+        }
+        if !self.unfinished() {
+            self.closing = Closing::No;
+            return;
+        }
+        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(16);
+        let modal = egui::Modal::new(egui::Id::unique("closing")).frame(frame);
+        let shown = modal.show(ctx, |ui| {
+            ui.set_width(340.);
+            ui.label(bold("Stop this download?", 15.));
+            ui.add_space(2.);
+            ui.label(
+                "Closing the window stops it. The files so far are kept. To continue later, \
+                 open the same torrent again.",
+            );
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                if ui.add(primary(ui, "Keep downloading")).clicked() {
+                    self.closing = Closing::No;
+                }
+                if ui.button("Stop and close").clicked() {
+                    self.closing = Closing::Agreed;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        });
+        if shown.should_close() && self.closing == Closing::Asking {
+            self.closing = Closing::No;
+        }
     }
 
     fn window(&mut self, ui: &mut egui::Ui) {
@@ -310,11 +503,13 @@ impl Client {
         if buttons.back {
             self.active = None;
         } else if buttons.again {
-            self.begin();
+            self.begin(ui.ctx());
         } else if submit && !self.source.trim().is_empty() {
             self.overwrite = false;
-            self.begin();
+            self.skipped.clear();
+            self.begin(ui.ctx());
         }
+        self.close_question(ui.ctx());
     }
 
     fn theme_menu(&mut self, ui: &mut egui::Ui) {
@@ -338,7 +533,11 @@ impl Client {
         match p.phase {
             Phase::Finding => out.back = ui.button("Cancel").clicked(),
             Phase::Review => {
-                let existing = p.review.as_ref().is_some_and(|r| r.existing > 0);
+                let most = p.review.as_ref().and_then(|r| r.most);
+                let choice = p.review.as_ref().map(|r| r.choice(&self.skipped));
+                let choice = choice.unwrap_or_default();
+                let fits = choice.files > 0 && most.is_none_or(|most| choice.files <= most);
+                let existing = choice.existing > 0;
                 let text = if existing {
                     "Resume download"
                 } else {
@@ -346,10 +545,10 @@ impl Client {
                 };
                 let button = primary(ui, text);
                 if ui
-                    .add_enabled(!existing || self.overwrite, button)
+                    .add_enabled(fits && (!existing || self.overwrite), button)
                     .clicked()
                 {
-                    send(Action::Begin);
+                    send(Action::Begin(self.skipped.clone()));
                     // Files from here on are this torrent's own.
                     self.overwrite = true;
                 }
@@ -415,7 +614,13 @@ impl Client {
             }
             Phase::Review => {
                 if let Some(plan) = &p.review {
-                    review_panel(ui, plan, &self.folder, &mut self.overwrite);
+                    review_panel(
+                        ui,
+                        plan,
+                        &self.folder,
+                        &mut self.overwrite,
+                        &mut self.skipped,
+                    );
                 }
             }
             Phase::Failed if p.total == 0 => {}
@@ -457,6 +662,13 @@ impl Client {
                         ui.end_row();
                     });
             }),
+        }
+        if matches!(p.phase, Phase::Active | Phase::Paused) {
+            ui.add_space(4.);
+            heading(ui, "Speed limits");
+            if card(ui, |ui| limits_row(ui, &mut self.limits)) {
+                let _ = task.commands.send(Action::Limit(self.limits));
+            }
         }
     }
 
@@ -516,11 +728,29 @@ impl Client {
             }
             ui.checkbox(&mut self.seed, "Keep seeding after completion");
         });
+        ui.add_space(4.);
+        heading(ui, "Speed limits");
+        card(ui, |ui| limits_row(ui, &mut self.limits));
         submit
     }
 }
 
 impl eframe::App for Client {
+    /// Runs even while the window is minimized.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let (close, focused) = ctx.input(|i| {
+            let window = i.viewport();
+            (window.close_requested(), window.focused != Some(false))
+        });
+        self.focused.store(focused, Ordering::Relaxed);
+        if close && !self.may_close() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            // Closed from the taskbar, the question would not be seen.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.window(ui);
     }
@@ -530,6 +760,9 @@ impl eframe::App for Client {
             storage.set_string("folder", folder.into());
         }
         storage.set_string("seed", self.seed.to_string());
+        for (key, limit) in [("down", self.limits.down), ("up", self.limits.up)] {
+            storage.set_string(key, limit.map_or(0, NonZeroU32::get).to_string());
+        }
         let theme = match self.theme {
             egui::ThemePreference::System => "system",
             egui::ThemePreference::Light => "light",
@@ -584,6 +817,13 @@ fn main() -> eframe::Result {
                     .unwrap_or_else(default_folder),
                 active: None,
                 overwrite: false,
+                skipped: HashSet::new(),
+                limits: Limits {
+                    down: saved_speed(saved("down")),
+                    up: saved_speed(saved("up")),
+                },
+                closing: Closing::No,
+                focused: Arc::new(AtomicBool::new(true)),
                 theme,
                 seed: saved("seed").is_some_and(|s| s == "true"),
             }))
@@ -600,16 +840,58 @@ fn shortened_names_keep_their_ending() {
 }
 
 #[test]
-fn opening_a_link_requires_confirmation() {
-    let mut client = Client {
+fn only_offered_speeds_are_restored() {
+    let read = |text: &str| saved_speed(Some(text.into()));
+    assert_eq!(read(&MIB.to_string()), NonZeroU32::new(MIB));
+    for bad in ["0", "1", "-5", "fast", ""] {
+        assert_eq!(read(bad), None);
+    }
+    assert_eq!(saved_speed(None), None);
+    assert_eq!(speed(NonZeroU32::new(250 * 1024)), "250 KiB/s");
+    assert_eq!(speed(NonZeroU32::new(5 * MIB)), "5 MiB/s");
+}
+
+#[cfg(test)]
+fn test_client() -> Client {
+    Client {
         source: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into(),
         folder: "Downloads".into(),
         active: None,
         seed: false,
         focus_source: false,
         overwrite: false,
+        skipped: HashSet::new(),
+        limits: Limits::default(),
+        closing: Closing::No,
+        focused: Arc::new(AtomicBool::new(true)),
         theme: Default::default(),
-    };
+    }
+}
+
+#[test]
+fn closing_asks_only_during_a_download() {
+    let mut client = test_client();
+    assert!(client.may_close());
+    for (phase, finished, asks) in [
+        (Phase::Finding, false, false),
+        (Phase::Review, false, false),
+        (Phase::Active, false, true),
+        (Phase::Paused, false, true),
+        (Phase::Active, true, false), // Seeding
+        (Phase::Complete, true, false),
+        (Phase::Failed, false, false),
+    ] {
+        client.active = Some(Transfer::fake(phase, finished));
+        client.closing = Closing::No;
+        assert_eq!(client.may_close(), !asks, "{phase:?}");
+        // Asking a second time closes.
+        assert!(client.may_close());
+    }
+}
+
+#[test]
+fn opening_a_link_requires_confirmation() {
+    let mut client = test_client();
     let ctx = egui::Context::default();
     theme::install(&ctx);
     let mut output = ctx.run_ui(Default::default(), |ui| client.window(ui));

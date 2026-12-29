@@ -51,7 +51,7 @@ foreach ($path in @("$type\OpenWithProgids", $type)) {
         if ($empty) { $user.DeleteSubKey($path, $false) }
     }
 }
-foreach ($path in @('Software\Classes\BearTorrent.Magnet', 'Software\Classes\BearTorrent.Torrent', 'Software\BearTorrent')) {
+foreach ($path in @('Software\Classes\BearTorrent.Magnet', 'Software\Classes\BearTorrent.Torrent', 'Software\Classes\AppUserModelId\BearTorrent', 'Software\BearTorrent')) {
     $user.DeleteSubKeyTree($path, $false)
 }
 $apps = $user.OpenSubKey('Software\RegisteredApplications', $true)
