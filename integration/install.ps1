@@ -40,6 +40,8 @@ Set-BearValue $cap 'ApplicationName' 'Bear Torrent'
 Set-BearValue $cap 'ApplicationDescription' 'Open magnet links and BitTorrent files'
 Set-BearValue "$cap\URLAssociations" 'magnet' 'BearTorrent.Magnet'
 Set-BearValue "$cap\FileAssociations" '.torrent' 'BearTorrent.Torrent'
+# Windows shows notifications only from apps it knows.
+Set-BearValue "$classes\AppUserModelId\BearTorrent" 'DisplayName' 'Bear Torrent'
 Set-BearValue 'Software\RegisteredApplications' 'Bear Torrent' $cap
 Write-Host "Installed $exe. Choose Bear Torrent for MAGNET and .torrent in Default apps."
 Start-Process 'ms-settings:defaultapps'
