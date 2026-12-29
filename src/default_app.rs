@@ -184,9 +184,13 @@ mod system {
             CAPABILITIES,
         )?;
 
-        // Take what no program that is still there has taken.
+        // Take what no program that is still there has taken, for this user or for all.
+        let find = |key: &str| {
+            let own = read(HKEY_CURRENT_USER, &format!(r"{CLASSES}\{key}"));
+            own.or_else(|| read(HKEY_CLASSES_ROOT, key))
+        };
         let free = |class: &str| {
-            let open = read(HKEY_CLASSES_ROOT, &format!(r"{class}\shell\open\command"));
+            let open = find(&format!(r"{class}\shell\open\command"));
             open.is_none_or(|c| {
                 let program = program(&c);
                 program.is_absolute() && !program.is_file()
@@ -199,7 +203,7 @@ mod system {
             write(&magnet, "URL Protocol", "")?;
             write(&format!(r"{magnet}\shell\open\command"), "", &open)?;
         }
-        if read(HKEY_CLASSES_ROOT, ".torrent").is_none_or(|owner| free(&owner)) {
+        if find(".torrent").is_none_or(|owner| free(&owner)) {
             write(&format!(r"{CLASSES}\.torrent"), "", "BearTorrent.Torrent")?;
         }
         // SAFETY: this event has no further data.
