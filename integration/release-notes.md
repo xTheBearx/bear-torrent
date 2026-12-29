@@ -3,9 +3,11 @@ Bear Torrent is a small desktop BitTorrent client for Windows, Linux and macOS. 
 ## New in 0.3.0
 
 - One window with a list of all your transfers. Several can run at once, and they go on after a restart.
-- **Downloads need a VPN by default.** Without one nothing connects, and the window says so. To download without a VPN, choose **Any network** under Settings.
+- **Downloads need a VPN by default.** Without one nothing connects, and the window says so. To download without a VPN, choose **Any network** in Settings.
 - BitTorrent v2 torrents and links work.
 - Choose which files to download, limit the speed, and get a notification when a download ends.
+- A new window with menus, keys for every command, and a table of downloads that you can sort and filter.
+- A button under **Settings → Default torrent app…** makes Bear Torrent open your magnet links and `.torrent` files.
 - Versions for Macs and for ARM computers with Windows or Linux.
 - Bear Torrent is now free software under the GNU GPL, version 3.
 

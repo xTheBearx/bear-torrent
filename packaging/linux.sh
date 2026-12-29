@@ -36,7 +36,7 @@ Maintainer: Bear Torrent <noreply@github.com>
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Section: net
 Priority: optional
-Depends: libc6 (>= $glibc), libgcc-s1, desktop-file-utils, libdbus-1-3, libegl1, libgl1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libxrandr2, xdg-utils
+Depends: libc6 (>= $glibc), libgcc-s1, desktop-file-utils, libegl1, libgl1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libxrandr2, xdg-utils
 Recommends: xdg-desktop-portal
 Description: $summary
  Opens magnet links and .torrent files, shows what they contain before
@@ -52,7 +52,7 @@ Version: $version
 Release: 1
 Summary: $summary
 License: GPL-3.0-only
-Requires: libEGL.so.1()(64bit), libGL.so.1()(64bit), libdbus-1.so.3()(64bit)
+Requires: libEGL.so.1()(64bit), libGL.so.1()(64bit)
 Requires: libwayland-client.so.0()(64bit), libwayland-cursor.so.0()(64bit), libwayland-egl.so.1()(64bit)
 Requires: libX11.so.6()(64bit), libX11-xcb.so.1()(64bit), libxcb.so.1()(64bit), libXcursor.so.1()(64bit)
 Requires: libXi.so.6()(64bit), libXrandr.so.2()(64bit)

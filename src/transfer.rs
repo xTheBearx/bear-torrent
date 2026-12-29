@@ -4,6 +4,7 @@ use crate::{
     safety::{self, Risk},
     source,
     storage::Partial,
+    system,
 };
 use anyhow::{ensure, Context, Result};
 use librqbit::{
@@ -33,6 +34,32 @@ pub enum Phase {
 impl Phase {
     pub fn ended(self) -> bool {
         matches!(self, Self::Complete | Self::Stopped | Self::Failed)
+    }
+}
+
+/// What goes on now.
+#[derive(Clone, Debug)]
+pub struct Rates {
+    pub down: String,
+    pub up: String,
+    /// To sort by.
+    pub speed: f64,
+    pub peers: u32,
+    pub left: Option<String>,
+}
+
+impl std::fmt::Display for Rates {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let peers = if self.peers == 1 { "peer" } else { "peers" };
+        write!(
+            f,
+            "↓ {} · ↑ {} · {} {peers}",
+            self.down, self.up, self.peers
+        )?;
+        match &self.left {
+            Some(left) => write!(f, " · {left} left"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -108,7 +135,7 @@ pub struct Progress {
     pub bytes: u64,
     pub total: u64,
     pub uploaded: u64,
-    pub rates: String,
+    pub rates: Option<Rates>,
     pub ready: bool,
     /// Every chosen file is complete, even if it is still being shared.
     pub finished: bool,
@@ -177,7 +204,7 @@ pub fn start(engine: &Engine, job: Job, tell: impl FnOnce(News) + Send + 'static
         });
         tx.send_modify(|p| {
             p.ready = false;
-            p.rates.clear();
+            p.rates = None;
             (p.phase, p.status) = match result {
                 Err(e) => (Phase::Failed, explain(&format!("{e:#}"))),
                 Ok(true) => (Phase::Complete, "Download complete".into()),
@@ -246,7 +273,7 @@ fn review(base: &Path, files: &[Wanted], most: Option<usize>) -> Result<Review> 
         free: base
             .ancestors()
             .find(|p| p.is_dir())
-            .and_then(|p| fs4::available_space(p).ok()),
+            .and_then(system::free_space),
         most,
         ..Default::default()
     };
@@ -327,7 +354,7 @@ async fn run(
         };
         tx.send_modify(|p| {
             p.ready = false;
-            p.rates.clear();
+            p.rates = None;
             p.review = None;
             p.status = match missing {
                 Some(name) => format!("Waiting for {name} to connect"),
@@ -521,18 +548,14 @@ async fn transfer(
         } else {
             (s.progress_bytes, s.total_bytes)
         };
-        let rates = s.live.as_ref().map(|l| {
-            let peers = l.snapshot.peer_stats.live;
-            let mut text = format!(
-                "Down {}    Up {}    {peers} {}",
-                l.download_speed,
-                l.upload_speed,
-                if peers == 1 { "peer" } else { "peers" }
-            );
-            if let (false, Some(left)) = (s.finished, &l.time_remaining) {
-                text += &format!("    {left} left");
-            }
-            text
+        let rates = s.live.as_ref().map(|l| Rates {
+            down: l.download_speed.to_string(),
+            up: l.upload_speed.to_string(),
+            speed: l.download_speed.mbps,
+            peers: l.snapshot.peer_stats.live,
+            left: (l.time_remaining.as_ref())
+                .filter(|_| !s.finished)
+                .map(|left| left.to_string()),
         });
         tx.send_replace(Progress {
             phase: if *paused {
@@ -546,7 +569,7 @@ async fn transfer(
             total,
             finished: s.finished,
             uploaded: s.uploaded_bytes,
-            rates: rates.unwrap_or_default(),
+            rates,
             ready: *paused || matches!(s.state, State::Live),
             review: None,
             torrent: Some(torrent.clone()),

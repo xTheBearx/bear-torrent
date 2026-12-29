@@ -21,5 +21,3 @@ pub use multicast::{MulticastOpts, MulticastUdpSocket};
 pub use socket::BindOpts;
 pub use traits::PollSendToVectored;
 
-#[cfg(feature = "axum")]
-pub use socket::axum::WrappedSocketAddr;

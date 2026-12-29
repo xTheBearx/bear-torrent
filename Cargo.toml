@@ -7,12 +7,9 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-dirs = "6"
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "persistence", "x11", "wayland"] }
-fs4 = "1"
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
 network-interface = "2"
-notify-rust = { version = "4.19", default-features = false, features = ["d"] }
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -20,11 +17,15 @@ tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 url = "2"
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+notify-rust = { version = "4.19", default-features = false }
+
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 rlimit = "0.11"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
+windows-sys = { version = "0.61", features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -45,10 +46,12 @@ librqbit-core = { path = "vendor/librqbit-core" }
 # Limits what a tracker can make the app do, and falls back to IPv4. Without that the
 # engine cannot start on systems without IPv6. Also keeps web trackers on the chosen network.
 librqbit-tracker-comms = { path = "vendor/librqbit-tracker-comms" }
-# Makes choosing one network, such as a VPN, work on Windows.
+# Makes choosing one network, such as a VPN, work on Windows. Also without the part for a
+# web server.
 librqbit-dualstack-sockets = { path = "vendor/librqbit-dualstack-sockets" }
 # These two add BitTorrent v2 torrents, together with librqbit-core. librqbit 9.1.0 only
-# has the names of some errors for them. The unused web interface and examples are left out.
+# has the names of some errors for them. Its web server, web
+# interface and examples are left out.
 librqbit = { path = "vendor/librqbit" }
 librqbit-peer-protocol = { path = "vendor/librqbit-peer-protocol" }
 # Uses a ringbuf release with the fix for RUSTSEC-2026-0293.

@@ -24,9 +24,6 @@
 
 pub mod filesystem;
 
-#[cfg(feature = "storage_examples")]
-pub mod examples;
-
 #[cfg(feature = "storage_middleware")]
 pub mod middleware;
 

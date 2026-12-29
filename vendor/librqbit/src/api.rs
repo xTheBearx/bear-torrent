@@ -22,12 +22,6 @@ use crate::{
     type_aliases::BF,
 };
 
-#[cfg(feature = "tracing-subscriber-utils")]
-use crate::tracing_subscriber_config_utils::LineBroadcast;
-#[cfg(feature = "tracing-subscriber-utils")]
-use futures::Stream;
-#[cfg(feature = "tracing-subscriber-utils")]
-use tokio_stream::wrappers::{BroadcastStream, errors::BroadcastStreamRecvError};
 
 pub use crate::torrent_state::stats::{LiveStats, TorrentStats};
 
@@ -39,8 +33,6 @@ pub type Result<T> = std::result::Result<T, ApiError>;
 pub struct Api {
     session: Arc<Session>,
     rust_log_reload_tx: Option<UnboundedSender<String>>,
-    #[cfg(feature = "tracing-subscriber-utils")]
-    line_broadcast: Option<LineBroadcast>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -179,13 +171,10 @@ impl Api {
     pub fn new(
         session: Arc<Session>,
         rust_log_reload_tx: Option<UnboundedSender<String>>,
-        #[cfg(feature = "tracing-subscriber-utils")] line_broadcast: Option<LineBroadcast>,
     ) -> Self {
         Self {
             session,
             rust_log_reload_tx,
-            #[cfg(feature = "tracing-subscriber-utils")]
-            line_broadcast,
         }
     }
 
@@ -262,15 +251,6 @@ impl Api {
 
     pub fn api_session_stats(&self) -> SessionStatsSnapshot {
         self.session().stats_snapshot()
-    }
-
-    pub fn torrent_file_mime_type(
-        &self,
-        idx: TorrentIdOrHash,
-        file_idx: usize,
-    ) -> Result<&'static str> {
-        let handle = self.mgr_handle(idx)?;
-        handle.with_metadata(|r| torrent_file_mime_type(&r.info, file_idx))?
     }
 
     pub fn api_peer_stats(
@@ -355,22 +335,6 @@ impl Api {
         tx.send(new_value)
             .context("noone is listening to RUST_LOG changes")?;
         Ok(Default::default())
-    }
-
-    #[cfg(feature = "tracing-subscriber-utils")]
-    pub fn api_log_lines_stream(
-        &self,
-    ) -> Result<
-        impl Stream<Item = std::result::Result<bytes::Bytes, BroadcastStreamRecvError>>
-        + Send
-        + Sync
-        + 'static,
-    > {
-        Ok(self
-            .line_broadcast
-            .as_ref()
-            .map(|sender| BroadcastStream::new(sender.subscribe()))
-            .context("line_rx wasn't set")?)
     }
 
     pub async fn api_add_torrent(
@@ -598,23 +562,4 @@ fn make_torrent_details(
         total_pieces,
         stats: None,
     })
-}
-
-fn torrent_file_mime_type(
-    info: &ValidatedTorrentMetaV1Info<ByteBufOwned>,
-    file_idx: usize,
-) -> Result<&'static str> {
-    Ok(info
-        .iter_file_details()
-        .nth(file_idx)
-        .and_then(|d| {
-            d.filename
-                .iter_components()
-                .last()
-                .and_then(|s| mime_guess::from_path(&*s).first_raw())
-        })
-        .ok_or((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "cannot determine mime type for file",
-        ))?)
 }

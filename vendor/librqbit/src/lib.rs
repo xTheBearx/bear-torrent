@@ -51,12 +51,6 @@ mod dht_utils;
 mod error;
 pub mod file_info;
 mod file_ops;
-#[cfg(feature = "http-api")]
-pub mod http_api;
-#[cfg(feature = "http-api-client")]
-pub mod http_api_client;
-#[cfg(any(feature = "http-api", feature = "http-api-client"))]
-pub mod http_api_types;
 mod ip_ranges;
 pub mod limits;
 mod listen;
@@ -73,15 +67,9 @@ pub mod spawn_utils;
 pub mod storage;
 mod stream_connect;
 mod torrent_state;
-#[cfg(feature = "tracing-subscriber-utils")]
-pub mod tracing_subscriber_config_utils;
 mod type_aliases;
-#[cfg(all(feature = "http-api", feature = "upnp-serve-adapter"))]
-pub mod upnp_server_adapter;
 mod v2_layers; // Bear Torrent patch
 mod vectored_traits;
-#[cfg(feature = "watch")]
-pub mod watch;
 
 pub use error::{Error, Result};
 

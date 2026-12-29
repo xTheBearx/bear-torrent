@@ -29,18 +29,6 @@ repository = "https://github.com/ikatson/librqbit-dualstack-sockets"
 name = "librqbit_dualstack_sockets"
 path = "src/lib.rs"
 
-[dependencies.axum]
-version = "0.8.4"
-features = [
-    "tokio",
-    "http1",
-]
-optional = true
-default-features = false
-
-[dependencies.backon]
-version = "1.5.1"
-
 [dependencies.futures]
 version = "0.3.31"
 
