@@ -228,7 +228,7 @@ impl Client {
     fn form(&mut self, ui: &mut egui::Ui) {
         if let Some(path) = ui
             .ctx()
-            .input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+            .input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
         {
             self.source = path.display().to_string();
         }
@@ -274,14 +274,14 @@ impl Client {
 }
 
 impl eframe::App for Client {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(Color32::from_rgb(21, 27, 36))
                     .inner_margin(24),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.panel(ui));
             });
     }
@@ -316,7 +316,8 @@ fn main() -> eframe::Result {
         "Bear Torrent",
         options,
         Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            // The colors are designed for dark, whatever the system prefers.
+            cc.egui_ctx.set_theme(egui::Theme::Dark);
             let source = std::env::args_os()
                 .nth(1)
                 .unwrap_or_default()
@@ -348,9 +349,10 @@ fn opening_a_link_requires_confirmation() {
         focus_source: false,
     };
     let ctx = egui::Context::default();
-    let output = ctx.run(Default::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| client.panel(ui));
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| client.panel(ui));
     });
+    output.textures_delta.clear();
     assert!(!output.shapes.is_empty());
     assert!(client.active.is_none());
 }
