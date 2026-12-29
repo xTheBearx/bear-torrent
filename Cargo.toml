@@ -7,11 +7,30 @@ publish = false
 [dependencies]
 anyhow = "1"
 dirs = "6"
-eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
-librqbit = { version = "=8.1.1", default-features = false, features = ["rust-tls"] }
-rfd = "0.15"
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "persistence", "x11", "wayland"] }
+fs4 = "1"
+librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
+rfd = "0.18"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 url = "2"
 
 [dev-dependencies]
 tempfile = "3"
+
+[build-dependencies]
+winresource = "0.1"
+
+# Small fixes to librqbit 9.1.0's own crates, marked "Bear Torrent patch" in the
+# source. Remove each one when a librqbit release makes it unnecessary.
+[patch.crates-io]
+# Replaces the unmaintained chrono with std.
+librqbit-dht = { path = "vendor/librqbit-dht" }
+# Falls back to IPv4. Without this the engine cannot start on systems without IPv6.
+librqbit-tracker-comms = { path = "vendor/librqbit-tracker-comms" }
+# Uses a ringbuf release with the fix for RUSTSEC-2026-0293.
+librqbit-utp = { path = "vendor/librqbit-utp" }
+
+# On a full disk librqbit 9.1.0 trips its own debug assertion, which kills the
+# worker and hides the real error. Release builds report it properly.
+[profile.dev.package.librqbit]
+debug-assertions = false

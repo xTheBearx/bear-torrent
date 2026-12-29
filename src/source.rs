@@ -19,8 +19,12 @@ pub fn magnet(input: &str) -> Result<String> {
     let mut found = false;
     for (key, value) in url.query_pairs() {
         match key.as_ref() {
-            "xt" if value.starts_with("urn:btih:") => {
-                let hash = &value[9..];
+            "xt" if value
+                .get(..9)
+                .is_some_and(|s| s.eq_ignore_ascii_case("urn:btih:")) =>
+            {
+                // The engine only decodes uppercase base32. Hex is case-insensitive.
+                let hash = value[9..].to_ascii_uppercase();
                 ensure!(
                     !found
                         && ((hash.len() == 40 && hash.bytes().all(|c| c.is_ascii_hexdigit()))
@@ -30,17 +34,20 @@ pub fn magnet(input: &str) -> Result<String> {
                                     .all(|c| c.is_ascii_alphabetic() || matches!(c, b'2'..=b'7')))),
                     "Invalid or duplicate torrent hash"
                 );
-                clean.query_pairs_mut().append_pair("xt", &value);
+                clean
+                    .query_pairs_mut()
+                    .append_pair("xt", &format!("urn:btih:{hash}"));
                 found = true;
             }
             "tr" => {
-                let tracker = Url::parse(&value)?;
-                ensure!(
-                    matches!(tracker.scheme(), "http" | "https" | "udp")
-                        && tracker.host().is_some(),
-                    "Unsupported tracker"
-                );
-                clean.query_pairs_mut().append_pair("tr", &value);
+                // Skip trackers the engine cannot use, such as wss:// ones from
+                // WebTorrent links. Other trackers and DHT can still find peers.
+                let usable = Url::parse(&value).is_ok_and(|t| {
+                    matches!(t.scheme(), "http" | "https" | "udp") && t.host().is_some()
+                });
+                if usable {
+                    clean.query_pairs_mut().append_pair("tr", &value);
+                }
             }
             _ => {}
         }
@@ -105,6 +112,32 @@ mod tests {
     }
 
     #[test]
+    fn skips_unusable_trackers() {
+        let link = magnet(&format!(
+            "{LINK}&tr=wss%3A%2F%2Fweb.example&tr=&tr=host%3A80&tr=file:///tmp/bad&tr=udp%3A%2F%2Fgood.example%3A80"
+        ))
+        .unwrap();
+        assert_eq!(link.matches("tr=").count(), 1);
+        assert!(link.contains("good.example"));
+    }
+
+    #[test]
+    fn accepts_hash_spellings_the_engine_understands() {
+        for hash in [
+            "urn:btih:aerukz4jvpg66ajdivtytk6n54asgrlh",
+            "URN:BTIH:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH",
+            "URN:BTIH:0123456789ABCDEF0123456789abcdef01234567",
+        ] {
+            let link = magnet(&format!("magnet:?xt={hash}")).unwrap();
+            let parsed = librqbit::Magnet::parse(&link).unwrap();
+            assert_eq!(
+                parsed.as_id20().unwrap().as_string(),
+                "0123456789abcdef0123456789abcdef01234567"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_bad_input() {
         for bad in [
             "https://example.org",
@@ -113,7 +146,6 @@ mod tests {
         ] {
             assert!(magnet(bad).is_err());
         }
-        assert!(magnet(&format!("{LINK}&tr=file:///tmp/bad")).is_err());
         assert!(local_path("file://server/foo.torrent").is_err());
         assert!(local_path("test.torrent.exe").is_err());
         assert!(local_path("A B.TORRENT").is_ok());
