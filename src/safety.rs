@@ -131,45 +131,48 @@ pub fn most_open_files() -> usize {
     limit.saturating_sub(SPARE).try_into().unwrap_or(usize::MAX)
 }
 
-/// Look at what is already on disk without following links. Returns the
-/// metadata of each file that exists.
-pub fn check_disk(base: &Path, files: &[(PathBuf, u64)]) -> Result<Vec<Option<std::fs::Metadata>>> {
-    let mut folders = HashSet::new();
-    let mut found = Vec::with_capacity(files.len());
-    for (path, len) in files {
-        let shown = clean(&path.display().to_string());
-        for parent in path.ancestors().skip(1) {
-            if parent.as_os_str().is_empty() || !folders.insert(parent.to_path_buf()) {
-                continue;
-            }
-            if let Ok(meta) = base.join(parent).symlink_metadata() {
-                ensure!(
-                    meta.is_dir(),
-                    "{BLOCKED}“{}” in the download folder is a link or a file, not a folder.",
-                    clean(&parent.display().to_string())
-                );
-            }
+/// Check one destination without following links. Share only successful parent
+/// checks between files in a single review, never across different reviews.
+pub fn check_disk(
+    base: &Path,
+    path: &Path,
+    len: u64,
+    folders: &mut HashSet<PathBuf>,
+) -> Result<Option<std::fs::Metadata>> {
+    let shown = clean(&path.display().to_string());
+    for parent in path.ancestors().skip(1) {
+        if parent.as_os_str().is_empty() || folders.contains(parent) {
+            continue;
         }
-        match base.join(path).symlink_metadata() {
-            Ok(meta) => {
-                // Writing through a link would change a file somewhere else.
-                ensure!(
-                    meta.is_file(),
-                    "{BLOCKED}“{shown}” already exists and is not a normal file."
-                );
-                // An unfinished download is never larger than the real file.
-                ensure!(
-                    meta.len() <= *len,
-                    "{BLOCKED}“{shown}” already exists and is a different, larger file. \
-                     Move it or choose another folder."
-                );
-                found.push(Some(meta));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => found.push(None),
+        match base.join(parent).symlink_metadata() {
+            Ok(meta) => ensure!(
+                meta.is_dir(),
+                "{BLOCKED}“{}” in the download folder is a link or a file, not a folder.",
+                clean(&parent.display().to_string())
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => bail!("Cannot check “{shown}”: {e}"),
         }
+        folders.insert(parent.to_path_buf());
     }
-    Ok(found)
+    match base.join(path).symlink_metadata() {
+        Ok(meta) => {
+            // Writing through a link would change a file somewhere else.
+            ensure!(
+                meta.is_file(),
+                "{BLOCKED}“{shown}” already exists and is not a normal file."
+            );
+            // An unfinished download is never larger than the real file.
+            ensure!(
+                meta.len() <= len,
+                "{BLOCKED}“{shown}” already exists and is a different, larger file. \
+                 Move it or choose another folder."
+            );
+            Ok(Some(meta))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => bail!("Cannot check “{shown}”: {e}"),
+    }
 }
 
 pub fn risk(name: &str) -> Option<Risk> {
@@ -302,12 +305,14 @@ mod tests {
         let at = |p: &str| dir.path().join(p);
         fs::write(at("part"), [0; 10]).unwrap();
         fs::create_dir(at("folder")).unwrap();
-        let check = |p: &str, len| check_disk(dir.path(), &[(p.into(), len)]);
-        assert!(check("part", 10).unwrap()[0].is_some());
-        assert!(check("new/file", 10).unwrap()[0].is_none());
+        let mut folders = HashSet::new();
+        let mut check = |p: &str, len| check_disk(dir.path(), Path::new(p), len, &mut folders);
+        assert!(check("part", 10).unwrap().is_some());
+        assert!(check("new/file", 10).unwrap().is_none());
         assert!(check("part", 9).is_err(), "larger than the torrent's file");
         assert!(check("folder", 10).is_err());
         assert!(check("part/x", 10).is_err());
+        assert!(check("part/y", 10).is_err());
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;

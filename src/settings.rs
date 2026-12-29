@@ -62,6 +62,7 @@ struct DefaultApp {
     message: String,
     answers: Option<mpsc::Receiver<Answer>>,
     focused: bool,
+    refresh_pending: bool,
 }
 
 enum Answer {
@@ -81,39 +82,46 @@ impl DefaultApp {
     }
 
     fn update(&mut self, ctx: &egui::Context) {
-        // The user can change it outside, so look again when they come back.
+        self.update_with(ctx, default_app::now);
+    }
+
+    fn update_with(&mut self, ctx: &egui::Context, check: impl FnOnce() -> Opens + Send + 'static) {
+        // Keep a refresh requested while the previous system call is still running.
         let focused = ctx.input(|i| i.focused);
-        let back = focused && !std::mem::replace(&mut self.focused, focused);
-        if self.answers.is_none() && (back || self.opens.is_none()) {
-            self.ask(ctx, || Answer::Now(default_app::now()));
-        }
-        let Some(answers) = &self.answers else { return };
-        match answers.try_recv() {
-            Ok(Answer::Now(opens)) => self.opens = Some(opens),
-            Ok(Answer::Tried(result, opens)) => {
-                self.opens = Some(opens);
-                let at = ctx.input(|i| i.time);
-                (self.work, self.message) = match result {
-                    Ok(Outcome::Done) => (Work::Ended { ok: true, at }, String::new()),
-                    Ok(Outcome::AskedSystem) => (
-                        Work::Idle,
-                        "Windows leaves this choice to you. In the page that opened, choose \
+        self.refresh_pending |= focused && !self.focused;
+        self.focused = focused;
+        if let Some(answers) = &self.answers {
+            match answers.try_recv() {
+                Ok(Answer::Now(opens)) => self.opens = Some(opens),
+                Ok(Answer::Tried(result, opens)) => {
+                    self.opens = Some(opens);
+                    let at = ctx.input(|i| i.time);
+                    (self.work, self.message) = match result {
+                        Ok(Outcome::Done) => (Work::Ended { ok: true, at }, String::new()),
+                        Ok(Outcome::AskedSystem) => (
+                            Work::Idle,
+                            "Windows leaves this choice to you. In the page that opened, choose \
                          Bear Torrent for .torrent and MAGNET."
-                            .into(),
-                    ),
-                    Err(e) => (
-                        Work::Ended { ok: false, at },
-                        safety::clean(&format!("{e:#}.")),
-                    ),
-                };
+                                .into(),
+                        ),
+                        Err(e) => (
+                            Work::Ended { ok: false, at },
+                            safety::clean(&format!("{e:#}.")),
+                        ),
+                    };
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.opens.get_or_insert_default();
+                    self.work = Work::Idle;
+                }
             }
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.opens.get_or_insert_default();
-                self.work = Work::Idle;
-            }
+            self.answers = None;
         }
-        self.answers = None;
+        if self.refresh_pending || self.opens.is_none() {
+            self.refresh_pending = false;
+            self.ask(ctx, move || Answer::Now(check()));
+        }
     }
 
     fn show(&mut self, ui: &mut egui::Ui) {
@@ -368,5 +376,42 @@ impl Settings {
             }
         };
         ui.weak("The names of trackers are looked up as your system is set up.");
+    }
+}
+
+#[test]
+fn default_app_refreshes_on_return_even_with_an_outstanding_query() {
+    for busy in [false, true] {
+        let ctx = egui::Context::default();
+        let (tx, rx) = mpsc::channel();
+        let mut app = DefaultApp {
+            opens: Some(Default::default()),
+            focused: true,
+            answers: busy.then_some(rx),
+            ..Default::default()
+        };
+        ctx.input_mut(|i| i.focused = false);
+        app.update_with(&ctx, || panic!("unexpected query on focus loss"));
+        assert!(!app.focused);
+        ctx.input_mut(|i| i.focused = true);
+        if busy {
+            app.update_with(&ctx, || panic!("must wait for existing query"));
+            assert!(app.refresh_pending);
+            tx.send(Answer::Now(Opens::default())).unwrap();
+        }
+        app.update_with(&ctx, || Opens {
+            magnet: true,
+            torrent: true,
+        });
+        let refreshed = app
+            .answers
+            .take()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap();
+        assert!(matches!(refreshed,Answer::Now(result) if result.all()));
+        assert!(!app.refresh_pending);
+        app.update_with(&ctx, || panic!("duplicate query"));
+        assert!(app.answers.is_none());
     }
 }

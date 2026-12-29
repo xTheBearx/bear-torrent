@@ -206,14 +206,21 @@ jobs:
           path: files
           merge-multiple: true
 
+      - name: Extract and check the portable app
+        shell: pwsh
+        run: |
+          $program = & .\integration\unpack-windows.ps1
+          "BEAR_EXE=$program" >> $env:GITHUB_ENV
+          & .\integration\test-windows-package.ps1
+
       - name: Check that the program starts
         shell: pwsh
         run: |
-          $run = Start-Process (Get-Item zip\*\bear-torrent.exe) -PassThru
+          $run = Start-Process -FilePath $env:BEAR_EXE -PassThru
           Start-Sleep 5
           # Without a graphics driver it may stop, but it must not fail to load.
           if ($run.HasExited -and $run.ExitCode -lt 0) { throw "It did not start: $($run.ExitCode)" }
-          if (-not $run.HasExited) { $run.Kill() }
+          if (-not $run.HasExited) { $run.Kill(); $run.WaitForExit() }
 
       - name: Test the Windows script
         shell: pwsh
@@ -221,8 +228,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $exe = "$env:LOCALAPPDATA\Programs\Bear Torrent\bear-torrent.exe"
           $key = 'HKCU:\Software\Classes\BearTorrent.Magnet\shell\open\command'
-          powershell -ExecutionPolicy Bypass -File integration\install.ps1 -Binary (Get-Item zip\*\bear-torrent.exe)
+          $script = Join-Path (Split-Path $env:BEAR_EXE) 'integration\install.ps1'
+          powershell -ExecutionPolicy Bypass -File $script
+          if ($LASTEXITCODE) { throw 'The packaged install script failed' }
           if (-not (Test-Path $exe)) { throw 'The program was not installed' }
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash -LiteralPath $env:BEAR_EXE).Hash) { throw 'Wrong program' }
           $type = 'HKCU:\Software\Classes\.torrent'
           if ((Get-Item $type).GetValue('') -ne 'BearTorrent.Torrent') { throw 'Torrent files were not registered' }
           if ((Get-Item $key).GetValue('') -ne "`"$exe`" `"%1`"") { throw 'Magnet links were not registered' }
@@ -235,7 +245,6 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $setup = (Get-Item files\*-setup.exe).FullName
-          Expand-Archive files\*.zip zip
           $exe = "$env:LOCALAPPDATA\Programs\Bear Torrent\bear-torrent.exe"
           $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Bear Torrent.lnk"
           $command = 'HKCU:\Software\Classes\BearTorrent.Magnet\shell\open\command'
@@ -250,7 +259,7 @@ jobs:
             }
             if ((Get-Item $command).GetValue('') -ne "`"$exe`" `"%1`"") { throw 'Wrong magnet command' }
             if ((Get-Item $type).GetValue('') -ne 'BearTorrent.Torrent') { throw 'Torrent files were not taken' }
-            if ((Get-FileHash $exe).Hash -ne (Get-FileHash zip\*\bear-torrent.exe).Hash) { throw 'Wrong program' }
+            if ((Get-FileHash $exe).Hash -ne (Get-FileHash -LiteralPath $env:BEAR_EXE).Hash) { throw 'Wrong program' }
           }
           function Test-Removed {
             foreach ($path in $exe, (Split-Path $exe), $link, $command, $entry, $type, $notes) {

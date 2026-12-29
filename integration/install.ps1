@@ -1,5 +1,15 @@
-param([string]$Binary = "$PSScriptRoot\..\target\release\bear-torrent.exe")
+param([string]$Binary)
 $ErrorActionPreference = 'Stop'
+if (-not $PSBoundParameters.ContainsKey('Binary')) {
+    # In the ZIP the executable is beside the integration folder.
+    $Binary = Join-Path $PSScriptRoot '..\bear-torrent.exe'
+    if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
+        $Binary = Join-Path $PSScriptRoot '..\target\release\bear-torrent.exe'
+    }
+}
+if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
+    throw "Cannot find the Bear Torrent program at $Binary"
+}
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Bear Torrent'
 $exe = Join-Path $dir 'bear-torrent.exe'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null

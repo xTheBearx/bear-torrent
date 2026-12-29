@@ -8,7 +8,10 @@ use crate::{
     widgets::{path_label, size},
 };
 use eframe::egui::{self, Key, Rect, RichText, Sense, Stroke, Ui};
-use std::{cmp::Ordering, collections::BTreeSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeSet, HashSet},
+};
 
 /// What the user wants to do with some of the downloads.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -39,7 +42,7 @@ const COLUMNS: [(Column, &str); 5] = [
 const REMOVE: f32 = 26.;
 
 pub struct Table {
-    pub selected: BTreeSet<u64>,
+    selected: BTreeSet<u64>,
     /// Where a selection with Shift begins, and where it ends.
     anchor: Option<u64>,
     cursor: Option<u64>,
@@ -103,9 +106,21 @@ fn part(p: &Progress) -> Option<f32> {
     (begun && p.total > 0).then(|| p.bytes as f32 / p.total as f32)
 }
 
-/// Never shows 100 % early.
-fn percent(part: f32) -> String {
-    format!("{:.0} %", (part * 100.).floor())
+/// Only the bar uses floating point. A single byte left must still show 99 %.
+fn percent(p: &Progress) -> String {
+    let n = (100 * u128::from(p.bytes))
+        .checked_div(u128::from(p.total))
+        .unwrap_or_default()
+        .min(100);
+    format!("{n} %")
+}
+
+pub fn can_pause(p: &Progress) -> bool {
+    p.phase == Phase::Active && p.ready
+}
+
+fn matches_filter(p: &Progress, filter: &str) -> bool {
+    filter.is_empty() || title(p).to_lowercase().contains(filter)
 }
 
 fn compare(a: &Progress, b: &Progress, column: Column) -> Ordering {
@@ -131,12 +146,13 @@ impl Offers {
     pub fn new<'a>(items: impl Iterator<Item = &'a Item>) -> Self {
         let all: Vec<_> = items.map(Item::progress).collect();
         let is = |phases: &[Phase]| all.iter().find(|p| phases.contains(&p.phase));
-        let run = if let Some(p) = is(&[Phase::Active]) {
-            let ready = p.ready.then_some(());
+        let run = if all.iter().any(can_pause) {
+            (Ask::Pause, "Pause", Ok(()))
+        } else if is(&[Phase::Active]).is_some() {
             (
                 Ask::Pause,
                 "Pause",
-                ready.ok_or("Its files are being checked."),
+                Err("No selected download is ready to pause."),
             )
         } else if is(&[Phase::Paused, Phase::Stopped]).is_some() {
             (Ask::Resume, "Resume", Ok(()))
@@ -156,13 +172,21 @@ impl Offers {
 }
 
 impl Table {
+    /// Toolbar and keyboard commands can run before the next table draw.
+    /// Check visibility here too, including while a title is still changing.
+    pub fn selection(&self) -> impl Fn(&Item) -> bool + '_ {
+        let filter = self.filter.trim().to_lowercase();
+        move |item| {
+            self.selected.contains(&item.id)
+                && (filter.is_empty() || matches_filter(&item.progress(), &filter))
+        }
+    }
+
     /// The downloads to show, in their order.
     fn order(&self, items: &[Item]) -> Vec<(u64, Progress)> {
         let filter = self.filter.trim().to_lowercase();
         let all = items.iter().rev().map(|i| (i.id, i.progress()));
-        let mut all: Vec<_> = all
-            .filter(|(_, p)| title(p).to_lowercase().contains(&filter))
-            .collect();
+        let mut all: Vec<_> = all.filter(|(_, p)| matches_filter(p, &filter)).collect();
         if let Some((column, down)) = self.sort {
             all.sort_by(|(_, a), (_, b)| {
                 let order = compare(a, b, column);
@@ -273,9 +297,12 @@ impl Table {
     /// Returns what the user asks for, about the ones that are selected then.
     pub fn show(&mut self, ui: &mut Ui, items: &[Item], id: egui::Id) -> Option<Ask> {
         let p = colors(ui);
-        self.selected.retain(|id| items.iter().any(|i| i.id == *id));
         let rows = self.order(items);
         let ids: Vec<_> = rows.iter().map(|(id, _)| *id).collect();
+        if !self.selected.is_empty() {
+            let visible: HashSet<_> = ids.iter().copied().collect();
+            self.selected.retain(|id| visible.contains(id));
+        }
         let all = ui.available_rect_before_wrap();
         let table = ui.interact(all, id, Sense::click());
         table.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Table, true, "Downloads"));
@@ -425,7 +452,7 @@ impl Table {
                     crate::controls::progress(ui, bar, part, fill);
                     let words = cell.with_min_x(bar.right() - 2.);
                     let words = Columns(vec![words]);
-                    words.text(ui, 0, percent(part).into(), shade(p.text));
+                    words.text(ui, 0, percent(progress).into(), shade(p.text));
                     continue;
                 }
             };
@@ -461,14 +488,15 @@ impl Table {
         }
         row.widget_info(|| {
             let mut text = format!("{}, {}", title(progress), state(progress));
-            if let Some(part) = part(progress) {
-                text += &format!(", {}", percent(part));
+            if part(progress).is_some() {
+                text += &format!(", {}", percent(progress));
             }
             egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, text)
         });
         row.context_menu(|ui| {
             menu_body(ui, 220.);
-            let offers = Offers::new(items.iter().filter(|i| self.selected.contains(&i.id)));
+            let selected = self.selection();
+            let offers = Offers::new(items.iter().filter(|i| selected(i)));
             let (run, name, can) = offers.run;
             for (what, name, enabled, keys) in [
                 (Ask::Show, "Show details", true, "Enter"),
@@ -519,9 +547,8 @@ pub fn details(ui: &mut Ui, item: &Item, p: &Progress) {
     let color = state_color(ui, p.phase);
     ui.horizontal(|ui| {
         let width = ((ui.available_width() - 2. * GAP) / 3.).clamp(120., 1.6 * CARD_MIN);
-        let part = part(p).unwrap_or(0.);
         let detail = format!("{} of {}", size(p.bytes), size(p.total));
-        card(ui, width, color, "Downloaded", &percent(part), &detail);
+        card(ui, width, color, "Downloaded", &percent(p), &detail);
         let idle = colors(ui).idle;
         let (down, left) = match (&p.rates, p.finished) {
             (Some(r), false) => {
@@ -623,5 +650,18 @@ mod tests {
         assert_eq!(offer(&[Stopped, Active]), (Ask::Pause, "Pause", true));
         assert_eq!(offer(&[Failed, Paused]), (Ask::Resume, "Resume", true));
         assert_eq!(offer(&[Complete, Failed]), (Ask::Resume, "Try again", true));
+    }
+
+    #[test]
+    fn review_regression_percentage() {
+        let mut p = Progress::default();
+        assert_eq!(percent(&p), "0 %");
+        for size in [1 << 30, u64::MAX] {
+            p.total = size;
+            p.bytes = size - 1;
+            assert_eq!(percent(&p), "99 %");
+            p.bytes = size;
+            assert_eq!(percent(&p), "100 %");
+        }
     }
 }

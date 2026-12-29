@@ -68,6 +68,8 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     let from_macos = tell.clone();
     let create = move |cc: &eframe::CreationContext| -> Result<Box<dyn eframe::App>, _> {
+        #[cfg(target_os = "macos")]
+        macos::ready(&cc.egui_ctx);
         let saved = Saved::load(cc.storage);
         theme::install(&cc.egui_ctx);
         let store = data.and_then(|d| Store::new(d.join("transfers")).ok());
@@ -92,9 +94,8 @@ fn main() -> eframe::Result {
     {
         let events =
             winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build()?;
-        macos::on_open(move |links| {
-            let _ = from_macos.send(links);
-        });
+        macos::on_open(macos::handoff(from_macos))
+            .map_err(|e| eframe::Error::AppCreation(e.into()))?;
         let mut app = eframe::create_native("Bear Torrent", options, Box::new(create), &events);
         events.run_app(&mut app)?;
         Ok(())

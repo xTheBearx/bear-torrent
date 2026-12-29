@@ -134,6 +134,7 @@ fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
             .show_rows(ui, LIST_ROW, plan.files.len(), |ui, rows| {
                 for file in &plan.files[rows] {
                     let (note, color) = match (file.risk, file.exists) {
+                        _ if file.conflict.is_some() => ("⚠ File conflict", p.fail),
                         (Some(Risk::Disguised), _) => ("⚠ Disguised program", p.fail),
                         (Some(Risk::Program), _) => ("⚠ Program", p.warn),
                         (None, true) => ("Already here", p.muted),
@@ -155,7 +156,11 @@ fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
                     cells.text(ui, 0, name, shade(p.name));
                     cells.text(ui, 1, size(file.len).into(), shade(p.text));
                     cells.text(ui, 2, note.into(), shade(color));
-                    response.on_hover_text(&file.name);
+                    if let Some(why) = &file.conflict {
+                        response.on_hover_text(format!("{}\n{why}", file.name));
+                    } else {
+                        response.on_hover_text(&file.name);
+                    }
                     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(at));
                     if tick(&mut inner, Some(wanted), "", &file.name).clicked() {
                         if wanted {
@@ -227,7 +232,13 @@ pub fn review_panel(
         );
         note(ui, Tone::Warning, &text, None);
     }
-    if choice.existing > 0 {
+    if choice.conflicts > 0 {
+        let text = format!(
+            "{} with conflicts. Deselect them or choose another folder.",
+            count(choice.conflicts, "file")
+        );
+        note(ui, Tone::Danger, &text, None);
+    } else if choice.existing > 0 {
         let text = format!(
             "{} already in this folder. Parts that do not match this torrent will be replaced.",
             count(choice.existing, "file")

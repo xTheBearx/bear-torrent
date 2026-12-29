@@ -4,7 +4,7 @@ use std::{
     fs::{self, File, TryLockError},
     io::Read,
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 const LARGEST: u64 = 256 * 1024;
@@ -52,11 +52,9 @@ pub fn start(folder: &Path, links: &[String], patience: Duration) -> Start {
         return Start::First(None);
     };
     match lock.try_lock() {
-        Ok(()) => {
-            let owner = Owner { _lock: lock, inbox };
-            owner.take(); // Left over from a start that gave up.
-            Start::First(Some(owner))
-        }
+        // A second start can publish immediately after we get the lock.
+        // Only the window's watcher may consume a request.
+        Ok(()) => Start::First(Some(Owner { _lock: lock, inbox })),
         Err(TryLockError::Error(_)) => Start::First(None),
         Err(TryLockError::WouldBlock) => {
             if pass(&inbox, links, patience).unwrap_or(false) {
@@ -68,58 +66,102 @@ pub fn start(folder: &Path, links: &[String], patience: Duration) -> Start {
     }
 }
 
-/// Returns whether the running program took the links.
+/// The sender keeps a lock for the lifetime of its request. That distinguishes
+/// a fresh handoff during startup from files left by an abandoned start.
 fn pass(inbox: &Path, links: &[String], patience: Duration) -> std::io::Result<bool> {
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    let name = format!(
-        "{}-{}",
-        now.unwrap_or_default().as_nanos(),
-        std::process::id()
-    );
-    let part = inbox.join(&name).with_extension("part");
-    let ready = inbox.join(&name).with_extension("links");
+    let request = tempfile::Builder::new()
+        .prefix("request-")
+        .tempdir_in(inbox)?;
+    let path = request.path();
+    let waiting = File::create(path.join("waiting"))?;
+    waiting.lock()?;
+    let ready = path.join("links");
+    let part = path.join("part");
     fs::write(&part, serde_json::to_vec(links)?)?;
-    fs::rename(&part, &ready)?;
+    fs::rename(part, &ready)?;
     let began = Instant::now();
-    while ready.exists() {
-        if began.elapsed() > patience {
-            // If it is gone after all, it was taken at the last moment.
-            return Ok(fs::remove_file(&ready).is_err());
+    loop {
+        if path.join("sent").exists() {
+            return Ok(true);
         }
-        std::thread::sleep(Duration::from_millis(50));
+        if path.join("failed").exists() {
+            return Ok(false);
+        }
+        if began.elapsed() >= patience {
+            // Withdraw an unclaimed request. If the watcher just claimed it,
+            // give the queue operation a moment to publish its result.
+            if fs::remove_file(&ready).is_ok()
+                || began.elapsed() >= patience + Duration::from_secs(1)
+            {
+                return Ok(false);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
-    Ok(true)
 }
 
 impl Owner {
-    /// Links handed over since the last call. Some with none: just show the window.
-    fn take(&self) -> Option<Vec<String>> {
-        let mut found: Vec<_> = fs::read_dir(&self.inbox)
-            .ok()?
+    /// Return false if the window has closed. Acknowledgement follows enqueueing.
+    fn deliver(&self, tell: &impl Fn(Vec<String>) -> bool) -> bool {
+        let Ok(entries) = fs::read_dir(&self.inbox) else {
+            return true;
+        };
+        let mut found: Vec<_> = entries
             .flatten()
+            .filter(|e| {
+                e.file_name().to_string_lossy().starts_with("request-")
+                    && e.file_type().is_ok_and(|t| t.is_dir())
+            })
             .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "links"))
+            .filter(|p| p.join("links").is_file())
             .collect();
-        found.sort();
-        let mut all = None;
+        found.sort_by_key(|p| p.join("links").metadata().and_then(|m| m.modified()).ok());
         for path in found {
+            let marker = path.join("waiting");
+            let Ok(waiting) = File::options().write(true).open(&marker) else {
+                continue;
+            };
+            match waiting.try_lock() {
+                Ok(()) => {
+                    // The sender quit. Leave unrelated files alone.
+                    drop(waiting);
+                    let _ = fs::remove_file(path.join("links"));
+                    let _ = fs::remove_file(marker);
+                    let _ = fs::remove_dir(&path);
+                    continue;
+                }
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(_)) => continue,
+            }
+            let claimed = path.join("delivering");
+            if fs::rename(path.join("links"), &claimed).is_err() {
+                continue; // Withdrawn by the sender.
+            }
             let mut bytes = Vec::new();
-            let read = File::open(&path).and_then(|f| f.take(LARGEST).read_to_end(&mut bytes));
-            // Not taken unless it can be removed. Otherwise it would come back.
-            if fs::remove_file(&path).is_ok() && read.is_ok() {
-                let links: Vec<String> = serde_json::from_slice(&bytes).unwrap_or_default();
-                all.get_or_insert_with(Vec::new).extend(links);
+            let read =
+                File::open(&claimed).and_then(|f| f.take(LARGEST + 1).read_to_end(&mut bytes));
+            let links = read
+                .ok()
+                .filter(|&len| len as u64 <= LARGEST)
+                .and_then(|_| serde_json::from_slice(&bytes).ok());
+            let delivered = links.map(tell);
+            let result = if delivered == Some(true) {
+                "sent"
+            } else {
+                "failed"
+            };
+            let _ = fs::rename(claimed, path.join(result));
+            if delivered == Some(false) {
+                return false;
             }
         }
-        all
+        true
     }
 
-    /// Report what later starts hand over, until `tell` returns false.
     pub fn watch(self, tell: impl Fn(Vec<String>) -> bool + Send + 'static) {
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(250));
-            if self.take().is_some_and(|links| !tell(links)) {
-                return;
+        std::thread::spawn(move || {
+            while self.deliver(&tell) {
+                std::thread::sleep(Duration::from_millis(250));
             }
         });
     }
@@ -138,7 +180,7 @@ mod tests {
         };
         // Nobody is listening yet.
         assert!(matches!(start(dir.path(), &[], short), Start::Stuck));
-        assert!(owner.take().is_none(), "nothing may be left behind");
+        assert!(owner.deliver(&|_| panic!("timed out request was delivered")));
 
         let (tx, rx) = std::sync::mpsc::channel();
         owner.watch(move |links| tx.send(links).is_ok());
@@ -150,12 +192,48 @@ mod tests {
         assert!(rx.recv().unwrap().is_empty());
         // The lock goes with the owner, so the next start is the first again.
         drop(rx);
-        assert!(matches!(start(dir.path(), &[], long), Start::Passed));
+        assert!(matches!(start(dir.path(), &[], long), Start::Stuck));
         std::thread::sleep(Duration::from_millis(100));
         assert!(matches!(
             start(dir.path(), &[], short),
             Start::First(Some(_))
         ));
+    }
+
+    #[test]
+    fn startup_delivers_live_requests_and_ignores_abandoned_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("open");
+        fs::create_dir_all(&inbox).unwrap();
+        let stale = inbox.join("request-stale");
+        fs::create_dir(&stale).unwrap();
+        fs::write(stale.join("waiting"), []).unwrap();
+        fs::write(stale.join("links"), br#"["abandoned"]"#).unwrap();
+        // Publish in the interval between acquiring the owner lock and
+        // starting the watcher. Simulate an already queued request at startup.
+        let send_to = inbox.clone();
+        let sender = std::thread::spawn(move || {
+            pass(&send_to, &["new.torrent".into()], Duration::from_secs(5)).unwrap()
+        });
+        let began = Instant::now();
+        while !fs::read_dir(&inbox)
+            .unwrap()
+            .flatten()
+            .any(|e| e.path() != stale && e.path().join("links").exists())
+        {
+            assert!(began.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let Start::First(Some(owner)) = start(dir.path(), &[], Duration::ZERO) else {
+            panic!()
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(owner.deliver(&|links| tx.send(links).is_ok()));
+        assert!(sender.join().unwrap());
+        assert_eq!(rx.try_recv().unwrap(), ["new.torrent"]);
+        assert!(owner.deliver(&|_| panic!("duplicate delivery")));
+        assert!(rx.try_recv().is_err());
+        assert!(!stale.exists());
     }
 
     #[test]

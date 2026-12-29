@@ -76,9 +76,9 @@ To test just the handoff, open [the local test page](integration/check.html) fro
 ## Transfer behavior
 
 - BitTorrent v1, v2 and hybrid torrents and magnets are supported. Hybrid torrents are used as v1, so they are shared with v1 peers only. The app retains the hash and HTTP, HTTPS or UDP trackers. Other trackers, such as WebSocket ones, are skipped. Optional magnet parameters such as file selections and web seeds are discarded.
-- All files are chosen unless you untick them on the review screen. The box at the top chooses all or none. Files you leave out are never created or changed. Some data next to the chosen files is downloaded too, because torrents are checked in blocks, and is kept in a temporary file until the transfer ends.
-- One window holds the list of transfers. Opening another link or file brings it to that window. Several can run at once. Double-click one for its details. Every command is in the menus with its keys, and a right click offers what fits a transfer.
-- The list is saved. Transfers that were running go on when the app opens again, after checking the files on disk. A magnet link is saved once you start its download. **Remove from list** takes a transfer off the list and keeps its files.
+- All files are chosen unless you untick them on the review screen. The box at the top chooses all or none. If an existing file conflicts with the download, untick that file or choose a different destination. Files you leave out are never created or changed. Some data next to the chosen files is downloaded too, because torrents are checked in blocks, and is kept in a temporary file until the transfer ends.
+- One window holds the list of transfers. Opening another link or file brings it to that window. Several can run at once. Bulk actions apply only to selected rows that match the current filter. Pause skips transfers that are still checking their files. Double-click a transfer for its details. Every command is in the menus with its keys, and a right click offers what fits a transfer.
+- The list is saved. Transfers that were running go on when the app opens again, after checking the files on disk. Once you start a transfer, Bear Torrent keeps its torrent details for retries, even if the original file moves. If saving fails, the app shows a warning and retries. Wait for the warning to clear before closing to keep your latest changes. **Remove from list** takes a transfer off the list and keeps its files.
 - Download and upload speed can be limited under **Settings**, for all transfers together.
 - The default folder is Bear Torrent under Downloads. The app remembers the folder, seeding choice settings, and the size and place of the window. The theme is dark until you change it under **View** or in **Settings**. Pick a dedicated folder for untrusted content. Local torrent metadata is limited to 16 MiB.
 - To add a torrent whose files you already have, choose the same folder. The review screen reports files that are already there. Tick the box to confirm that they are from an earlier download, then choose **Resume download**, which checks them and overwrites any parts that do not match.
@@ -91,7 +91,7 @@ Bear Torrent downloads only through a VPN unless you decide otherwise. It finds 
 
 - Peers, trackers and the search for peers use only the VPN, never your normal connection.
 - Without a VPN nothing connects, and a notice in the window says so. A torrent you open then waits for the VPN before you can review it.
-- When the VPN stops, transfers wait. They go on by themselves when it is back.
+- When the VPN stops, transfers wait. Running transfers go on when it comes back. Paused transfers stay paused unless you choose **Resume**, which also works while waiting for the VPN.
 
 To change this, open **Settings → Settings…** and use **Connect through**:
 
@@ -124,6 +124,8 @@ python3 integration/check-dependencies.py
 ```
 
 The Rust tests generate a torrent, use a loopback seed with DHT disabled, compare the downloaded bytes for both inputs, repair a damaged file, and exercise pause, resume and stop while seeding. They download parts of a torrent and check that nothing else is touched, and measure and change a speed limit. They check that the list survives a restart and that a second start hands over its links. They also try thousands of damaged links and a set of hostile file names. BitTorrent v2 is tested with torrents made by libtorrent, with peers that send wrong data, and with a few thousand damaged torrents. The tracker tests cover endless replies and redirects into the local network. The Linux script needs gio and xdg-mime. It uses temporary settings and checks that a link reaches the handler as one argument, then checks that uninstalling cleans up.
+
+To test the Windows ZIP layout and install script without changing file associations, run `pwsh -NoProfile -File integration/test-windows-package.ps1` with PowerShell 7. On a Mac, `cargo test --locked --test macos-open` checks that AppKit delivers both a magnet and a torrent file while the window event loop keeps its delegate. This check is included in the full Rust suite on macOS.
 
 ## Publish a release
 
