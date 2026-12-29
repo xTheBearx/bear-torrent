@@ -44,7 +44,7 @@ To test just the handoff, open [the local test page](integration/check.html) fro
 ## Transfer behavior
 
 - BitTorrent v1 and hybrid magnets with a v1 hash are supported. The app retains the hash and HTTP, HTTPS or UDP trackers. Other trackers, such as WebSocket ones, are skipped. Optional magnet parameters such as file selections and web seeds are discarded. The entire torrent is downloaded.
-- The default folder is Bear Torrent under Downloads. The app remembers the folder, seeding choice and theme. Pick a dedicated folder for untrusted content. Local torrent metadata is limited to 16 MiB.
+- The default folder is Bear Torrent under Downloads. The app remembers the folder, seeding choice and theme. The theme is dark until you change it under **Theme**. Pick a dedicated folder for untrusted content. Local torrent metadata is limited to 16 MiB.
 - Pause and resume within the same window. Stop keeps partial files. To continue later, reopen the same source and select the same folder. The review screen reports files that are already there. Tick the box to confirm that they are from an earlier download, then choose **Resume download**, which checks them and overwrites any parts that do not match. Avoid running the same download twice in one folder.
 - Peers and trackers can see your IP. Pieces can upload during download. Seeding after completion is opt-in. Closing the window ends the transfer. There is no background queue.
 

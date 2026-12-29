@@ -569,8 +569,8 @@ fn main() -> eframe::Result {
             let saved = |key| cc.storage.and_then(|s| s.get_string(key));
             let theme = match saved("theme").as_deref() {
                 Some("light") => egui::ThemePreference::Light,
-                Some("dark") => egui::ThemePreference::Dark,
-                _ => egui::ThemePreference::System,
+                Some("system") => egui::ThemePreference::System,
+                _ => egui::ThemePreference::Dark,
             };
             theme::install(&cc.egui_ctx);
             cc.egui_ctx.set_theme(theme);
