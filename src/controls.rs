@@ -204,6 +204,9 @@ pub fn options<T: Copy + PartialEq>(ui: &mut Ui, id: &str, value: &mut T, all: &
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.scope_id().with(id);
     let group = ui.interact(rect, id, Sense::click());
+    if group.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        group.surrender_focus(); // Enter is for the OK button.
+    }
     let mut at = all.iter().position(|(v, _)| v == value).unwrap_or(0);
     let mut parts = Vec::new();
     let mut left = rect.left() + 2.;

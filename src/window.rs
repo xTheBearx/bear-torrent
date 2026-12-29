@@ -995,7 +995,8 @@ impl Client {
         }
         ui.horizontal(|ui| {
             ui.add_space(60. + GAP);
-            ui.weak("Paste a magnet link, choose a .torrent file, or drop files on this window.");
+            let hint = "Paste a magnet link, choose a .torrent file, or drop files on this window.";
+            ui.add(egui::Label::new(egui::RichText::new(hint).weak()).wrap());
         });
         if row(ui, "Save to", "Change…", &mut |ui| {
             path_label(ui, &self.folder)

@@ -324,12 +324,13 @@ impl Table {
             ui.add_space(8.);
             ui.horizontal(|ui| {
                 ui.add_space(8.);
-                ui.weak(if items.is_empty() {
+                let text = if items.is_empty() {
                     "This list is empty. Open a magnet link in your browser, or drop .torrent \
                      files here."
                 } else {
                     "No download has these words in its name."
-                });
+                };
+                ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
             });
             return None;
         }
