@@ -4,6 +4,10 @@ name: Release
 
 on:
   workflow_dispatch:
+  # One-time release of v0.3.0 from the reviewed main revision.
+  push:
+    branches: [main]
+    paths: [integration/release-notes.md]
 
 permissions:
   contents: read
@@ -16,6 +20,7 @@ env:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '076003dcc1e2acbea071ff19eb2e206c1ee36fef')
     strategy:
       fail-fast: false
       matrix:
@@ -286,7 +291,7 @@ jobs:
           if (Test-Path "$type\OpenWithProgids") { throw 'Uninstalling left an entry' }
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '076003dcc1e2acbea071ff19eb2e206c1ee36fef'))
     needs: [build, windows-test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -315,7 +320,18 @@ jobs:
             exit 1
           fi
           cd files
-          sha256sum bear-torrent-* > SHA256SUMS
-          gh release create "v$version" bear-torrent-* SHA256SUMS \
+          packages=(
+            bear-torrent-"$version"-windows-{x64,arm64}{-setup.exe,.zip}
+            bear-torrent-"$version"-linux-{x64,arm64}.{deb,rpm,tar.gz}
+            "bear-torrent-$version-macos.dmg"
+          )
+          for package in "${packages[@]}"; do
+            test -s "$package" || { echo "::error::Missing $package"; exit 1; }
+          done
+          sha256sum "${packages[@]}" > SHA256SUMS
+          downloads="https://github.com/$GITHUB_REPOSITORY/releases/download/v$version"
+          sed -e "s|@VERSION@|$version|g" -e "s|@DOWNLOAD@|$downloads|g" \
+            ../integration/release-notes.md > ../notes.md
+          gh release create "v$version" "${packages[@]}" SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Bear Torrent $version" --notes-file ../integration/release-notes.md
+            --title "Bear Torrent $version" --notes-file ../notes.md
