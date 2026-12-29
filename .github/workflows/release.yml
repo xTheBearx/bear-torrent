@@ -21,13 +21,19 @@ jobs:
       matrix:
         include:
           # The oldest Ubuntu offered, so that the program runs on more systems.
-          - { os: ubuntu-22.04, kind: linux }
-          - { os: windows-2022, kind: windows }
+          - { os: ubuntu-22.04, name: linux-x64, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, name: linux-arm64, target: aarch64-unknown-linux-gnu }
+          - { os: windows-2022, name: windows-x64, target: x86_64-pc-windows-msvc }
+          # Built on an x64 PC, so its tests cannot run here. It starts in windows-test.
+          - { os: windows-2022, name: windows-arm64, target: aarch64-pc-windows-msvc, cross: true }
+          - { os: macos-15, name: macos, target: aarch64-apple-darwin }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
       run:
         shell: bash
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,48 +44,184 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "NAME=bear-torrent-$version-${{ matrix.kind }}-x64" >> "$GITHUB_ENV"
 
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustup target add ${{ matrix.target }} ${{ runner.os == 'macOS' && 'x86_64-apple-darwin' || '' }}
 
       - name: Install Linux tools
-        if: matrix.kind == 'linux'
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xdg-utils libglib2.0-bin desktop-file-utils rpm pkg-config libdbus-1-dev
 
       - name: Check
         run: |
           cargo fmt --check -p bear-torrent
-          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --target ${{ matrix.target }} -- -D warnings
 
       - name: Test
+        if: ${{ !matrix.cross }}
         run: |
-          cargo test --locked
-          cargo test --locked -p librqbit-tracker-comms --lib
+          cargo test --locked --target ${{ matrix.target }}
+          cargo test --locked --target ${{ matrix.target }} -p librqbit-tracker-comms --lib
 
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Test the Linux script
-        if: matrix.kind == 'linux'
+        if: runner.os == 'Linux'
         run: bash integration/test-linux.sh
 
       - name: Check that Windows needs nothing else installed
-        if: matrix.kind == 'windows'
+        if: runner.os == 'Windows'
         run: |
-          if grep -aqiE 'vcruntime[0-9]+\.dll|api-ms-win-crt' target/release/bear-torrent.exe; then
+          mkdir out
+          cp target/${{ matrix.target }}/release/bear-torrent.exe out/
+          if grep -aqiE 'vcruntime[0-9]+\.dll|api-ms-win-crt' out/bear-torrent.exe; then
             echo '::error::The program needs the Visual C++ Redistributable'
             exit 1
           fi
 
+      - name: Build the Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          mkdir out
+          bash packaging/linux.sh "$VERSION" target/${{ matrix.target }}/release/bear-torrent out
+
+      - name: Test the Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          cd out
+          cat > ../check.sh <<'CHECK'
+          set -eux
+          case "$1" in
+            deb) apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -yqq "./$2.deb" ;;
+            rpm) dnf install -yq "./$2.rpm" ;;
+          esac
+          # Without a screen the program must get as far as looking for one.
+          (timeout 10 bear-torrent 2>&1 || true) | tee log
+          grep -qiE 'display|wayland|compositor' log
+          test -f /usr/share/applications/bear-torrent.desktop
+          grep -q x-scheme-handler/magnet=bear-torrent.desktop /usr/share/applications/mimeinfo.cache
+          case "$1" in deb) apt-get remove -yqq bear-torrent ;; rpm) dnf remove -yq bear-torrent ;; esac
+          test ! -e /usr/bin/bear-torrent
+          CHECK
+          for system in debian:stable=deb ubuntu:22.04=deb fedora:latest=rpm; do
+            docker run --rm -v "$PWD/..:/work:ro" "${system%=*}" sh -c \
+              'mkdir /t && cd /t && cp /work/check.sh /work/out/bear-torrent-*.deb /work/out/bear-torrent-*.rpm . && bash check.sh "$1" "$2"' - "${system#*=}" "bear-torrent-$VERSION-${{ matrix.name }}"
+          done
+
+      - name: Build the Mac disk image
+        if: runner.os == 'macOS'
+        run: |
+          mkdir out
+          cargo build --release --locked --target x86_64-apple-darwin
+          bash packaging/macos.sh "$VERSION" target/{x86_64,aarch64}-apple-darwin/release/bear-torrent out
+
+      - name: Test the Mac disk image
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -quiet -mountpoint image out/*.dmg
+          cp -R "image/Bear Torrent.app" /Applications/
+          hdiutil detach -quiet image
+          open -a "Bear Torrent" 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567'
+          sleep 10
+          pgrep -x bear-torrent
+          pkill -x bear-torrent
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Signs and packs the Windows programs. The signing key is available only here, where
+  # no code from the libraries runs.
+  windows:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: sudo apt-get update && sudo apt-get install -y nsis osslsigncode zip
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: windows-*
+          path: files
+
+      - name: Sign and pack
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          for arch in x64 arm64; do
+            mkdir -p "out/$arch"
+            bash packaging/windows.sh "$VERSION" "files/windows-$arch/bear-torrent.exe" "$arch" "out/$arch"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-x64
+          path: out/x64/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-arm64
+          path: out/arm64/*
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-test:
+    needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, arch: x64 }
+          - { os: windows-11-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: setup-${{ matrix.arch }}
+          path: files
+          merge-multiple: true
+
+      - name: Check that the program starts
+        shell: pwsh
+        run: |
+          $run = Start-Process (Get-Item zip\*\bear-torrent.exe) -PassThru
+          Start-Sleep 5
+          # Without a graphics driver it may stop, but it must not fail to load.
+          if ($run.HasExited -and $run.ExitCode -lt 0) { throw "It did not start: $($run.ExitCode)" }
+          if (-not $run.HasExited) { $run.Kill() }
+
       - name: Test the Windows script
-        if: matrix.kind == 'windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = "$env:LOCALAPPDATA\Programs\Bear Torrent\bear-torrent.exe"
           $key = 'HKCU:\Software\Classes\BearTorrent.Magnet\shell\open\command'
-          powershell -ExecutionPolicy Bypass -File integration\install.ps1
+          powershell -ExecutionPolicy Bypass -File integration\install.ps1 -Binary (Get-Item zip\*\bear-torrent.exe)
           if (-not (Test-Path $exe)) { throw 'The program was not installed' }
           $type = 'HKCU:\Software\Classes\.torrent'
           if ((Get-Item $type).GetValue('') -ne 'BearTorrent.Torrent') { throw 'Torrent files were not registered' }
@@ -88,36 +230,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'The uninstaller failed' }
           if ((Test-Path $exe) -or (Test-Path $key) -or (Test-Path $type)) { throw 'The uninstaller left something behind' }
 
-      - name: Package
-        run: |
-          mkdir -p "dist/$NAME/integration" "dist/$NAME/assets/fonts"
-          cp README.md "dist/$NAME/"
-          cp assets/fonts/OFL-*.txt "dist/$NAME/assets/fonts/"
-          if [ "${{ matrix.kind }}" = linux ]; then
-            cp assets/bear-torrent.png "dist/$NAME/assets/"
-            cp integration/{install,uninstall}.sh "dist/$NAME/integration/"
-            cp target/release/bear-torrent "dist/$NAME/"
-            strip "dist/$NAME/bear-torrent"
-            tar -C dist -czf "$NAME.tar.gz" "$NAME"
-          else
-            cp integration/{install,uninstall}.ps1 "dist/$NAME/integration/"
-            cp target/release/bear-torrent.exe "dist/$NAME/"
-            (cd dist && 7z a "../$NAME.zip" "$NAME")
-          fi
-
-      - name: Build the Windows installer
-        if: matrix.kind == 'windows'
-        shell: pwsh
-        run: |
-          $out = "$PWD\$env:NAME-setup.exe"
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -V2 -WX "-DVERSION=$env:VERSION" "-DBINARY=$PWD\target\release\bear-torrent.exe" "-DOUTPUT=$out" packaging\windows.nsi
-          if ($LASTEXITCODE) { throw 'The installer was not built' }
-
       - name: Test the Windows installer
-        if: matrix.kind == 'windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $setup = (Get-Item files\*-setup.exe).FullName
+          Expand-Archive files\*.zip zip
           $exe = "$env:LOCALAPPDATA\Programs\Bear Torrent\bear-torrent.exe"
           $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Bear Torrent.lnk"
           $command = 'HKCU:\Software\Classes\BearTorrent.Magnet\shell\open\command'
@@ -125,14 +243,14 @@ jobs:
           $type = 'HKCU:\Software\Classes\.torrent'
           $notes = 'HKCU:\Software\Classes\AppUserModelId\BearTorrent'
           function Install {
-            $run = Start-Process "$PWD\$env:NAME-setup.exe" /S -Wait -PassThru
+            $run = Start-Process $setup /S -Wait -PassThru
             if ($run.ExitCode) { throw "Setup failed: $($run.ExitCode)" }
             foreach ($path in $exe, $link, $command, $entry, $notes) {
               if (-not (Test-Path $path)) { throw "Setup did not create $path" }
             }
             if ((Get-Item $command).GetValue('') -ne "`"$exe`" `"%1`"") { throw 'Wrong magnet command' }
             if ((Get-Item $type).GetValue('') -ne 'BearTorrent.Torrent') { throw 'Torrent files were not taken' }
-            if ((Get-FileHash $exe).Hash -ne (Get-FileHash target\release\bear-torrent.exe).Hash) { throw 'Wrong program' }
+            if ((Get-FileHash $exe).Hash -ne (Get-FileHash zip\*\bear-torrent.exe).Hash) { throw 'Wrong program' }
           }
           function Test-Removed {
             foreach ($path in $exe, (Split-Path $exe), $link, $command, $entry, $type, $notes) {
@@ -152,48 +270,15 @@ jobs:
           # Another app that opens .torrent files keeps them, before and after.
           New-Item "$type" -Value 'Other.Torrent' -Force | Out-Null
           New-Item 'HKCU:\Software\Classes\Other.Torrent\shell\open\command' -Value 'other.exe "%1"' -Force | Out-Null
-          Start-Process "$PWD\$env:NAME-setup.exe" /S -Wait
+          Start-Process $setup /S -Wait
           if ((Get-Item $type).GetValue('') -ne 'Other.Torrent') { throw 'Setup took .torrent from another app' }
           Start-Process "$(Split-Path $exe)\uninstall.exe" "/S _?=$(Split-Path $exe)" -Wait
           if ((Get-Item $type).GetValue('') -ne 'Other.Torrent') { throw 'Uninstalling broke another app' }
           if (Test-Path "$type\OpenWithProgids") { throw 'Uninstalling left an entry' }
 
-      - name: Build the Linux packages
-        if: matrix.kind == 'linux'
-        run: bash packaging/linux.sh "$VERSION" target/release/bear-torrent .
-
-      - name: Test the Linux packages
-        if: matrix.kind == 'linux'
-        run: |
-          cat > check.sh <<'CHECK'
-          set -eux
-          case "$1" in
-            deb) apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -yqq "./$2.deb" ;;
-            rpm) dnf install -yq "./$2.rpm" ;;
-          esac
-          # Without a screen the program must get as far as looking for one.
-          (timeout 10 bear-torrent 2>&1 || true) | tee log
-          grep -qiE 'display|wayland|compositor' log
-          test -f /usr/share/applications/bear-torrent.desktop
-          grep -q x-scheme-handler/magnet=bear-torrent.desktop /usr/share/applications/mimeinfo.cache
-          case "$1" in deb) apt-get remove -yqq bear-torrent ;; rpm) dnf remove -yq bear-torrent ;; esac
-          test ! -e /usr/bin/bear-torrent
-          CHECK
-          for system in debian:stable=deb ubuntu:22.04=deb fedora:latest=rpm; do
-            docker run --rm -v "$PWD:/work:ro" "${system%=*}" sh -c \
-              'mkdir /t && cd /t && cp /work/check.sh /work/bear-torrent-*-x64.deb /work/bear-torrent-*-x64.rpm . && bash check.sh "$1" "$2"' - "${system#*=}" "$NAME"
-          done
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.kind }}
-          path: bear-torrent-*-x64*.*
-          if-no-files-found: error
-          retention-days: 7
-
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [build, windows-test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Only this job can write, and it runs no code from the build.
@@ -208,6 +293,8 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          # Not the unsigned Windows programs.
+          pattern: "{linux-*,macos,setup-*}"
           path: files
           merge-multiple: true
 

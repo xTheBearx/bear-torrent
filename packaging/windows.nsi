@@ -1,5 +1,5 @@
 ; Windows setup program. Installs for the current user, without administrator rights.
-; makensis -DVERSION=1.2.3 -DBINARY=path\bear-torrent.exe -DOUTPUT=path\setup.exe windows.nsi
+; Built by windows.sh.
 Unicode true
 !include MUI2.nsh
 !include x64.nsh
@@ -11,6 +11,7 @@ Unicode true
 
 Name "${NAME}"
 OutFile "${OUTPUT}"
+!uninstfinalize 'bash "${SIGN}" "%1"' = 0
 RequestExecutionLevel user
 ; Fixed, so that uninstalling can never remove files from a folder with other things in it.
 InstallDir "$LOCALAPPDATA\Programs\Bear Torrent"
@@ -62,8 +63,13 @@ VIAddVersionKey LegalCopyright ""
 !macroend
 
 Function .onInit
+!if ${ARCH} == arm64
+  ${IfNot} ${IsNativeARM64}
+    MessageBox MB_OK|MB_ICONSTOP "This ${NAME} setup is for ARM computers. Download the x64 one." /SD IDOK
+!else
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "${NAME} needs 64-bit Windows." /SD IDOK
+!endif
     SetErrorLevel 2
     Quit
   ${EndIf}

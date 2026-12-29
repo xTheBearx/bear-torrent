@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Builds a .deb and an .rpm: linux.sh VERSION BINARY OUTPUT_FOLDER
+# Builds a .deb, an .rpm and a .tar.gz for the binary's processor: linux.sh VERSION BINARY OUTPUT_FOLDER
 set -euo pipefail
 version=$1 binary=$(realpath "$2") output=$(realpath "$3")
 cd "$(dirname "$0")/.."
+case "$(objdump -f "$binary")" in
+  *x86-64*) arch=x64 deb=amd64 rpm=x86_64 ;;
+  *aarch64*) arch=arm64 deb=arm64 rpm=aarch64 ;;
+  *) echo "Unknown processor" >&2; exit 1 ;;
+esac
+name="bear-torrent-$version-linux-$arch"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 root="$work/root" doc="$work/root/usr/share/doc/bear-torrent"
@@ -22,7 +28,7 @@ mkdir "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: bear-torrent
 Version: $version
-Architecture: amd64
+Architecture: $deb
 Maintainer: Bear Torrent <noreply@github.com>
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Section: net
@@ -33,7 +39,7 @@ Description: $summary
  Opens magnet links and .torrent files, shows what they contain before
  saving anything, and blocks harmful links and torrents.
 CONTROL
-dpkg-deb --root-owner-group -Zxz --build "$root" "$output/bear-torrent-$version-linux-x64.deb"
+dpkg-deb --root-owner-group -Zxz --build "$root" "$output/$name.deb"
 rm -r "$root/DEBIAN"
 
 # RPM finds the C library itself. The rest is loaded while running.
@@ -63,6 +69,14 @@ cp -a $root/. %{buildroot}/
 /usr/share/icons/hicolor/256x256/apps/bear-torrent.png
 %doc /usr/share/doc/bear-torrent
 SPEC
-rpmbuild --quiet -bb --target x86_64 --define "_topdir $work/rpm" --define '_build_id_links none' \
+rpmbuild --quiet -bb --target $rpm --define "_topdir $work/rpm" --define '_build_id_links none' \
   --define 'debug_package %{nil}' --define '_binary_payload w19.zstdio' "$work/bear-torrent.spec"
-cp "$work"/rpm/RPMS/x86_64/*.rpm "$output/bear-torrent-$version-linux-x64.rpm"
+cp "$work"/rpm/RPMS/$rpm/*.rpm "$output/$name.rpm"
+
+mkdir -p "$work/$name/integration" "$work/$name/assets/fonts"
+cp README.md "$work/$name/"
+cp assets/bear-torrent.png "$work/$name/assets/"
+cp assets/fonts/OFL-*.txt "$work/$name/assets/fonts/"
+cp integration/{install,uninstall}.sh "$work/$name/integration/"
+cp "$root/usr/bin/bear-torrent" "$work/$name/"
+tar -C "$work" -czf "$output/$name.tar.gz" "$name"
