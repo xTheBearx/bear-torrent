@@ -2,6 +2,7 @@
 # Builds a disk image for Intel and Apple Macs: macos.sh VERSION X64_BINARY ARM64_BINARY OUTPUT_FOLDER
 # Runs on macOS only.
 set -euo pipefail
+umask 022
 version=$1 x64=$2 arm64=$3 output=$(cd "$4" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -11,7 +12,7 @@ lipo -create "$x64" "$arm64" -output "$app/MacOS/bear-torrent"
 strip -x "$app/MacOS/bear-torrent"
 cd "$(dirname "$0")/.."
 cp assets/bear-torrent.icns "$app/Resources/"
-cp assets/fonts/OFL-*.txt "$app/Resources/"
+cp LICENSE assets/fonts/OFL-*.txt "$app/Resources/"
 sed "s/@VERSION@/$version/" packaging/Info.plist > "$app/Info.plist"
 plutil -lint "$app/Info.plist"
 # Apple Macs run only signed programs. "-" signs without an Apple developer account.

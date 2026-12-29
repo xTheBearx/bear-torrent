@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds a .deb, an .rpm and a .tar.gz for the binary's processor: linux.sh VERSION BINARY OUTPUT_FOLDER
 set -euo pipefail
+umask 022
 version=$1 binary=$(realpath "$2") output=$(realpath "$3")
 cd "$(dirname "$0")/.."
 case "$(objdump -f "$binary")" in
@@ -14,10 +15,12 @@ trap 'rm -rf "$work"' EXIT
 root="$work/root" doc="$work/root/usr/share/doc/bear-torrent"
 
 install -Dm755 "$binary" "$root/usr/bin/bear-torrent"
-strip "$root/usr/bin/bear-torrent"
+"${STRIP:-strip}" "$root/usr/bin/bear-torrent"
 install -Dm644 assets/bear-torrent.png "$root/usr/share/icons/hicolor/256x256/apps/bear-torrent.png"
 install -Dm644 packaging/bear-torrent.desktop "$root/usr/share/applications/bear-torrent.desktop"
 install -Dm644 README.md "$doc/README.md"
+# Debian expects this name.
+install -Dm644 LICENSE "$doc/copyright"
 install -Dm644 -t "$doc" assets/fonts/OFL-*.txt
 
 # The newest C library features the program uses decide where it can run.
@@ -48,7 +51,7 @@ Name: bear-torrent
 Version: $version
 Release: 1
 Summary: $summary
-License: LicenseRef-Not-Specified
+License: GPL-3.0-only
 Requires: libEGL.so.1()(64bit), libGL.so.1()(64bit), libdbus-1.so.3()(64bit)
 Requires: libwayland-client.so.0()(64bit), libwayland-cursor.so.0()(64bit), libwayland-egl.so.1()(64bit)
 Requires: libX11.so.6()(64bit), libX11-xcb.so.1()(64bit), libxcb.so.1()(64bit), libXcursor.so.1()(64bit)
@@ -67,14 +70,17 @@ cp -a $root/. %{buildroot}/
 /usr/bin/bear-torrent
 /usr/share/applications/bear-torrent.desktop
 /usr/share/icons/hicolor/256x256/apps/bear-torrent.png
-%doc /usr/share/doc/bear-torrent
+%license /usr/share/doc/bear-torrent/copyright
+%doc /usr/share/doc/bear-torrent/README.md
+%doc /usr/share/doc/bear-torrent/OFL-*.txt
+%dir /usr/share/doc/bear-torrent
 SPEC
 rpmbuild --quiet -bb --target $rpm --define "_topdir $work/rpm" --define '_build_id_links none' \
   --define 'debug_package %{nil}' --define '_binary_payload w19.zstdio' "$work/bear-torrent.spec"
 cp "$work"/rpm/RPMS/$rpm/*.rpm "$output/$name.rpm"
 
 mkdir -p "$work/$name/integration" "$work/$name/assets/fonts"
-cp README.md "$work/$name/"
+cp README.md LICENSE "$work/$name/"
 cp assets/bear-torrent.png "$work/$name/assets/"
 cp assets/fonts/OFL-*.txt "$work/$name/assets/fonts/"
 cp integration/{install,uninstall}.sh "$work/$name/integration/"

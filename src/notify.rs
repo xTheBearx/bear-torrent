@@ -8,7 +8,7 @@ const APP_ID: &str = "BearTorrent";
 
 /// Linux desktops read the text as markup, and a torrent's name could contain some.
 fn plain(text: &str) -> String {
-    if cfg!(windows) {
+    if !cfg!(target_os = "linux") {
         return text.into();
     }
     text.replace('&', "&amp;")
@@ -30,14 +30,17 @@ pub fn show(news: News) {
             .body(&plain(&name));
         #[cfg(windows)]
         note.app_id(APP_ID);
-        #[cfg(not(windows))]
+        // Without this macOS says that another app sent it.
+        #[cfg(target_os = "macos")]
+        let _ = notify_rust::set_application("io.github.xthebearx.bear-torrent");
+        #[cfg(all(unix, not(target_os = "macos")))]
         note.icon("bear-torrent")
             .hint(notify_rust::Hint::DesktopEntry("bear-torrent".into()));
         let _ = note.show();
     });
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 #[test]
 fn names_cannot_add_markup() {
     assert_eq!(

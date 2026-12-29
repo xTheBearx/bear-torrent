@@ -64,7 +64,7 @@ jobs:
         if: ${{ !matrix.cross }}
         run: |
           cargo test --locked --target ${{ matrix.target }}
-          cargo test --locked --target ${{ matrix.target }} -p librqbit-tracker-comms --lib
+          cargo test --locked --target ${{ matrix.target }} -p librqbit-tracker-comms -p librqbit-core -p librqbit-peer-protocol --lib
 
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}

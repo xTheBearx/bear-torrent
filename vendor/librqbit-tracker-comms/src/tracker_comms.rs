@@ -36,6 +36,8 @@ pub struct TrackerComms {
     // This MUST be set as trackers don't work with 0 port.
     announce_port: u16,
     key: u32,
+    // Bear Torrent patch: the only device to use.
+    device: Option<librqbit_dualstack_sockets::BindDevice>,
 }
 
 #[derive(Default)]
@@ -183,6 +185,7 @@ impl TrackerComms {
                 tx,
                 announce_port,
                 key: rand::random(),
+                device: udp_client.device(),
             });
             let mut futures = FuturesUnordered::new();
             for tracker in trackers {
@@ -293,7 +296,7 @@ impl TrackerComms {
         url.set_query(Some(&queries));
 
         // Bear Torrent patch: checks every address and limits the reply.
-        let (bytes, local) = guard::get(url, tracker_url).await?;
+        let (bytes, local) = guard::get(url, tracker_url, self.device.as_ref()).await?;
         if let Ok((error, _)) =
             bencode::from_bytes_with_rest::<tracker_comms_http::TrackerError>(&bytes)
         {

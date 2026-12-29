@@ -258,22 +258,34 @@ pub fn bar(ui: &Ui) -> Frame {
         .inner_margin(Margin::symmetric(12, 0))
 }
 
-/// Where the user is: Add, Review or Download.
-pub fn step(ui: &mut Ui, text: &str, current: bool) {
+/// One of the pages along the top.
+pub fn tab(ui: &mut Ui, text: &str, current: bool) -> egui::Response {
     let p = colors(ui);
-    let color = if current { p.text } else { p.muted };
     let font = FontId::new(14.5, semibold());
-    let words = ui.painter().layout_no_wrap(text.into(), font, color);
+    let words = ui
+        .painter()
+        .layout_no_wrap(text.into(), font, Color32::PLACEHOLDER);
     let size = egui::vec2(words.size().x + 28., ui.available_height());
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter();
+    let color = if current || response.hovered() {
+        p.text
+    } else {
+        p.muted
+    };
     if current {
         painter.rect_filled(rect, 0., p.hover);
         let line = rect.with_min_y(rect.bottom() - 2.);
         painter.rect_filled(line, 0., p.accent);
     }
     painter.galley(rect.center() - words.size() / 2., words, color);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Label, true, current, text));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, current, text));
+    if response.has_focus() {
+        let inside = rect.shrink(2.);
+        let line = Stroke::new(1., p.accent);
+        painter.rect_stroke(inside, 2., line, egui::StrokeKind::Inside);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn progress(ui: &mut Ui, part: f32, fill: Color32) {
