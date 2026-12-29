@@ -71,3 +71,10 @@ bash integration/test-linux.sh
 ```
 
 The Rust tests generate a torrent, use a loopback seed with DHT disabled, compare the downloaded bytes for both inputs, repair a damaged file, and exercise pause, resume and stop while seeding. They also try thousands of damaged links and a set of hostile file names. The tracker tests cover endless replies and redirects into the local network. The Linux script needs gio and xdg-mime. It uses temporary settings and checks that a link reaches the handler as one argument, then checks that uninstalling cleans up.
+
+## Publish a release
+
+1. Set the new version in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and merge both to `main`.
+2. On GitHub, open **Actions → Release → Run workflow** on `main`.
+
+The workflow tests and builds the app on Windows and Linux, then creates the tag and the release. It stops if that version already exists. Edit `integration/release-notes.md` to change the release text.
