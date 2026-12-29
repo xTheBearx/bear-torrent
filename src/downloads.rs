@@ -103,7 +103,10 @@ pub fn title(p: &Progress) -> &str {
 /// How much is there, once something was asked for.
 fn part(p: &Progress) -> Option<f32> {
     let begun = !matches!(p.phase, Phase::Finding | Phase::Review);
-    (begun && p.total > 0).then(|| p.bytes as f32 / p.total as f32)
+    if !begun || p.total == 0 {
+        return None;
+    }
+    Some(p.bytes as f32 / p.total as f32)
 }
 
 /// Only the bar uses floating point. A single byte left must still show 99 %.
@@ -654,8 +657,15 @@ mod tests {
 
     #[test]
     fn review_regression_percentage() {
-        let mut p = Progress::default();
+        let mut p = Progress {
+            phase: Phase::Active,
+            ..Default::default()
+        };
+        assert_eq!(part(&p), None);
         assert_eq!(percent(&p), "0 %");
+        p.total = 4;
+        p.bytes = 1;
+        assert_eq!(part(&p), Some(0.25));
         for size in [1 << 30, u64::MAX] {
             p.total = size;
             p.bytes = size - 1;

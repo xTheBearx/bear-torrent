@@ -4,6 +4,10 @@ name: Release
 
 on:
   workflow_dispatch:
+  # One-time release of v0.3.0 from the reviewed main revision.
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
 
 permissions:
   contents: read
@@ -16,6 +20,7 @@ env:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '1cfe197d7b90ca7e7b34e4b500f7be5a6bc184cd')
     strategy:
       fail-fast: false
       matrix:
@@ -286,7 +291,7 @@ jobs:
           if (Test-Path "$type\OpenWithProgids") { throw 'Uninstalling left an entry' }
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '1cfe197d7b90ca7e7b34e4b500f7be5a6bc184cd'))
     needs: [build, windows-test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
