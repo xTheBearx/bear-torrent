@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::{Error, constants::CHUNK_SIZE};
 
 pub fn last_element_size<T>(total_length: T, piece_length: T) -> T
@@ -32,7 +34,7 @@ pub struct ChunkInfo {
     pub offset: u32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Lengths {
     // The total length of the torrent in bytes.
     total_length: u64,
@@ -46,6 +48,10 @@ pub struct Lengths {
 
     // How many chunks are there per normal piece (except the last piece).
     chunks_per_piece: u32,
+
+    // Bear Torrent patch: in a v2 torrent, the pieces that stop at the end of their file,
+    // with their lengths. The rest of the piece is padding that is never transferred.
+    short_pieces: Option<Arc<[(u32, u32)]>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -79,7 +85,9 @@ impl Lengths {
             // Bear Torrent patch: a wrapped total would hide the real size.
             .try_fold(0u64, |total, d| total.checked_add(d.len))
             .ok_or(Error::BadTorrentSizes)?;
-        Lengths::new(total_length, torrent.piece_length)
+        let mut lengths = Lengths::new(total_length, torrent.piece_length)?;
+        lengths.short_pieces = torrent.v2.as_ref().map(|v2| v2.short_pieces().into());
+        Ok(lengths)
     }
 
     pub fn new(total_length: u64, piece_length: u32) -> crate::Result<Self> {
@@ -99,6 +107,7 @@ impl Lengths {
             chunks_per_piece: (piece_length as u64).div_ceil(CHUNK_SIZE as u64) as u32,
             last_piece_id: total_pieces - 1,
             last_piece_length: last_element_size(total_length, piece_length as u64) as u32,
+            short_pieces: None,
         })
     }
 
@@ -108,11 +117,19 @@ impl Lengths {
     }
 
     // How many bytes are required to store a bitfield where there's one bit for each chunk.
-    pub const fn chunk_bitfield_bytes(&self) -> usize {
+    pub fn chunk_bitfield_bytes(&self) -> usize {
         self.total_chunks().div_ceil(8) as usize
     }
     pub const fn total_length(&self) -> u64 {
         self.total_length
+    }
+    // Bear Torrent patch: the total length without the padding of a v2 torrent.
+    pub fn content_length(&self) -> u64 {
+        let ends = self.short_pieces.iter().flat_map(|s| s.iter());
+        let padding = ends
+            .filter(|(id, _)| *id != self.last_piece_id)
+            .map(|(_, len)| u64::from(self.piece_length - len));
+        self.total_length - padding.sum::<u64>()
     }
     pub const fn validate_piece_index(&self, index: u32) -> Option<ValidPieceIndex> {
         if index > self.last_piece_id {
@@ -130,7 +147,7 @@ impl Lengths {
     pub const fn default_chunks_per_piece(&self) -> u32 {
         self.chunks_per_piece
     }
-    pub const fn total_chunks(&self) -> u32 {
+    pub fn total_chunks(&self) -> u32 {
         // TODO: test
         self.last_piece_id * self.default_chunks_per_piece()
             + self.chunks_per_piece(self.last_piece_id())
@@ -141,7 +158,12 @@ impl Lengths {
     pub const fn total_pieces(&self) -> u32 {
         self.last_piece_id + 1
     }
-    pub const fn piece_length(&self, index: ValidPieceIndex) -> u32 {
+    pub fn piece_length(&self, index: ValidPieceIndex) -> u32 {
+        if let Some(short) = &self.short_pieces
+            && let Ok(at) = short.binary_search_by_key(&index.0, |(id, _)| *id)
+        {
+            return short[at].1;
+        }
         if index.0 == self.last_piece_id {
             return self.last_piece_length;
         }
@@ -155,12 +177,10 @@ impl Lengths {
     }
 
     pub fn iter_piece_infos(&self) -> impl Iterator<Item = PieceInfo> + 'static {
-        let last_id = self.last_piece_id;
-        let last_len = self.last_piece_length;
-        let pl = self.piece_length;
+        let lengths = self.clone();
         (0..self.total_pieces()).map(move |idx| PieceInfo {
             piece_index: ValidPieceIndex(idx),
-            len: if idx == last_id { last_len } else { pl },
+            len: lengths.piece_length(ValidPieceIndex(idx)),
         })
     }
 
@@ -224,18 +244,21 @@ impl Lengths {
             absolute_index,
         })
     }
-    pub const fn chunk_range(&self, index: ValidPieceIndex) -> std::ops::Range<usize> {
+    pub fn chunk_range(&self, index: ValidPieceIndex) -> std::ops::Range<usize> {
         let start = index.0 * self.chunks_per_piece;
         let end = start + self.chunks_per_piece(index);
         start as usize..end as usize
     }
-    pub const fn chunks_per_piece(&self, index: ValidPieceIndex) -> u32 {
+    pub fn chunks_per_piece(&self, index: ValidPieceIndex) -> u32 {
         if index.0 == self.last_piece_id {
             return self.last_piece_length.div_ceil(CHUNK_SIZE);
         }
+        if self.short_pieces.is_some() {
+            return self.piece_length(index).div_ceil(CHUNK_SIZE);
+        }
         self.chunks_per_piece
     }
-    pub const fn chunk_offset_in_piece(
+    pub fn chunk_offset_in_piece(
         &self,
         piece_index: ValidPieceIndex,
         chunk_index: u32,

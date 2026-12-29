@@ -113,6 +113,3 @@ version = "0.1"
 [dependencies.url]
 version = "2"
 default-features = false
-
-[dev-dependencies.serde_json]
-version = "1"

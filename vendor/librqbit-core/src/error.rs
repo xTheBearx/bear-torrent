@@ -26,6 +26,14 @@ pub enum Error {
     #[error("empty filename in torrent")]
     BadTorrentEmptyFilename,
 
+    // Bear Torrent patch: limits for v2 torrents.
+    #[error("v2 torrent has too many files or too deep folders")]
+    V2TooManyFiles,
+    #[error("v2 torrent is too large for its piece size")]
+    V2TooManyPieces,
+    #[error("v2 torrent has a file without a valid pieces root")]
+    V2MissingPiecesRoot,
+
     // BEP 52 (v2) errors
     #[error("v2 torrent missing file_tree")]
     V2MissingFileTree,

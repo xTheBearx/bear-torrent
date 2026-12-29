@@ -96,6 +96,10 @@ impl<const N: usize> FromStr for Id<N> {
         } else if s.len() == base32_encoded_size {
             match BASE32.decode(s.as_bytes()) {
                 Ok(decoded) => {
+                    // Bear Torrent patch: 56 characters can hold more than 32 bytes.
+                    if decoded.len() != N {
+                        anyhow::bail!("wrong length of base32 string");
+                    }
                     out.copy_from_slice(&decoded);
                     Ok(Id(out))
                 }
