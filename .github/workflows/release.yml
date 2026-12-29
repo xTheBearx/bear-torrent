@@ -1,12 +1,9 @@
 # Builds, tests and publishes a release. Start it from the Actions tab on main.
-# The version comes from Cargo.toml. A pull request that changes this file runs
-# everything except publishing.
+# The version comes from Cargo.toml.
 name: Release
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths: [.github/workflows/release.yml, integration/**, packaging/**, .cargo/**]
 
 permissions:
   contents: read
