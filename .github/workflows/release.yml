@@ -1,12 +1,9 @@
 # Builds, tests and publishes a release. Start it from the Actions tab on main.
-# The version comes from Cargo.toml. A pull request that changes this file runs
-# everything except publishing.
+# The version comes from Cargo.toml.
 name: Release
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths: [.github/workflows/release.yml, integration/**]
 
 permissions:
   contents: read
@@ -40,6 +37,7 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "NAME=bear-torrent-$version-${{ matrix.kind }}-x64" >> "$GITHUB_ENV"
 
       - name: Install Rust
@@ -47,7 +45,7 @@ jobs:
 
       - name: Install Linux tools
         if: matrix.kind == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y xdg-utils libglib2.0-bin desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y xdg-utils libglib2.0-bin desktop-file-utils rpm
 
       - name: Check
         run: |
@@ -62,11 +60,19 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
-      - name: Test the Linux installer
+      - name: Test the Linux script
         if: matrix.kind == 'linux'
         run: bash integration/test-linux.sh
 
-      - name: Test the Windows installer
+      - name: Check that Windows needs nothing else installed
+        if: matrix.kind == 'windows'
+        run: |
+          if grep -aqiE 'vcruntime[0-9]+\.dll|api-ms-win-crt' target/release/bear-torrent.exe; then
+            echo '::error::The program needs the Visual C++ Redistributable'
+            exit 1
+          fi
+
+      - name: Test the Windows script
         if: matrix.kind == 'windows'
         shell: pwsh
         run: |
@@ -75,10 +81,12 @@ jobs:
           $key = 'HKCU:\Software\Classes\BearTorrent.Magnet\shell\open\command'
           powershell -ExecutionPolicy Bypass -File integration\install.ps1
           if (-not (Test-Path $exe)) { throw 'The program was not installed' }
+          $type = 'HKCU:\Software\Classes\.torrent'
+          if ((Get-Item $type).GetValue('') -ne 'BearTorrent.Torrent') { throw 'Torrent files were not registered' }
           if ((Get-Item $key).GetValue('') -ne "`"$exe`" `"%1`"") { throw 'Magnet links were not registered' }
           powershell -ExecutionPolicy Bypass -File integration\uninstall.ps1
           if ($LASTEXITCODE) { throw 'The uninstaller failed' }
-          if ((Test-Path $exe) -or (Test-Path $key)) { throw 'The uninstaller left something behind' }
+          if ((Test-Path $exe) -or (Test-Path $key) -or (Test-Path $type)) { throw 'The uninstaller left something behind' }
 
       - name: Package
         run: |
@@ -97,10 +105,88 @@ jobs:
             (cd dist && 7z a "../$NAME.zip" "$NAME")
           fi
 
+      - name: Build the Windows installer
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          $out = "$PWD\$env:NAME-setup.exe"
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -V2 -WX "-DVERSION=$env:VERSION" "-DBINARY=$PWD\target\release\bear-torrent.exe" "-DOUTPUT=$out" packaging\windows.nsi
+          if ($LASTEXITCODE) { throw 'The installer was not built' }
+
+      - name: Test the Windows installer
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "$env:LOCALAPPDATA\Programs\Bear Torrent\bear-torrent.exe"
+          $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Bear Torrent.lnk"
+          $command = 'HKCU:\Software\Classes\BearTorrent.Magnet\shell\open\command'
+          $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BearTorrent'
+          $type = 'HKCU:\Software\Classes\.torrent'
+          function Install {
+            $run = Start-Process "$PWD\$env:NAME-setup.exe" /S -Wait -PassThru
+            if ($run.ExitCode) { throw "Setup failed: $($run.ExitCode)" }
+            foreach ($path in $exe, $link, $command, $entry) {
+              if (-not (Test-Path $path)) { throw "Setup did not create $path" }
+            }
+            if ((Get-Item $command).GetValue('') -ne "`"$exe`" `"%1`"") { throw 'Wrong magnet command' }
+            if ((Get-Item $type).GetValue('') -ne 'BearTorrent.Torrent') { throw 'Torrent files were not taken' }
+            if ((Get-FileHash $exe).Hash -ne (Get-FileHash target\release\bear-torrent.exe).Hash) { throw 'Wrong program' }
+          }
+          function Test-Removed {
+            foreach ($path in $exe, (Split-Path $exe), $link, $command, $entry, $type) {
+              if (Test-Path $path) { throw "Uninstalling left $path" }
+            }
+          }
+          Install
+          Install # An update over the same version.
+          Start-Process "$(Split-Path $exe)\uninstall.exe" "/S _?=$(Split-Path $exe)" -Wait
+          Remove-Item "$(Split-Path $exe)\uninstall.exe"; Remove-Item (Split-Path $exe)
+          Test-Removed
+          Install
+          powershell -ExecutionPolicy Bypass -File integration\uninstall.ps1
+          if ($LASTEXITCODE) { throw 'The uninstall script failed' }
+          Test-Removed
+
+          # Another app that opens .torrent files keeps them, before and after.
+          New-Item "$type" -Value 'Other.Torrent' -Force | Out-Null
+          New-Item 'HKCU:\Software\Classes\Other.Torrent\shell\open\command' -Value 'other.exe "%1"' -Force | Out-Null
+          Start-Process "$PWD\$env:NAME-setup.exe" /S -Wait
+          if ((Get-Item $type).GetValue('') -ne 'Other.Torrent') { throw 'Setup took .torrent from another app' }
+          Start-Process "$(Split-Path $exe)\uninstall.exe" "/S _?=$(Split-Path $exe)" -Wait
+          if ((Get-Item $type).GetValue('') -ne 'Other.Torrent') { throw 'Uninstalling broke another app' }
+          if (Test-Path "$type\OpenWithProgids") { throw 'Uninstalling left an entry' }
+
+      - name: Build the Linux packages
+        if: matrix.kind == 'linux'
+        run: bash packaging/linux.sh "$VERSION" target/release/bear-torrent .
+
+      - name: Test the Linux packages
+        if: matrix.kind == 'linux'
+        run: |
+          cat > check.sh <<'CHECK'
+          set -eux
+          case "$1" in
+            deb) apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -yqq "./$2.deb" ;;
+            rpm) dnf install -yq "./$2.rpm" ;;
+          esac
+          # Without a screen the program must get as far as looking for one.
+          (timeout 10 bear-torrent 2>&1 || true) | tee log
+          grep -qiE 'display|wayland|compositor' log
+          test -f /usr/share/applications/bear-torrent.desktop
+          grep -q x-scheme-handler/magnet=bear-torrent.desktop /usr/share/applications/mimeinfo.cache
+          case "$1" in deb) apt-get remove -yqq bear-torrent ;; rpm) dnf remove -yq bear-torrent ;; esac
+          test ! -e /usr/bin/bear-torrent
+          CHECK
+          for system in debian:stable=deb ubuntu:22.04=deb fedora:latest=rpm; do
+            docker run --rm -v "$PWD:/work:ro" "${system%=*}" sh -c \
+              'mkdir /t && cd /t && cp /work/check.sh /work/bear-torrent-*-x64.deb /work/bear-torrent-*-x64.rpm . && bash check.sh "$1" "$2"' - "${system#*=}" "$NAME"
+          done
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.kind }}
-          path: bear-torrent-*-x64.*
+          path: bear-torrent-*-x64*.*
           if-no-files-found: error
           retention-days: 7
 

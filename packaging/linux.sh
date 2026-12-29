@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Builds a .deb and an .rpm: linux.sh VERSION BINARY OUTPUT_FOLDER
+set -euo pipefail
+version=$1 binary=$(realpath "$2") output=$(realpath "$3")
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+root="$work/root" doc="$work/root/usr/share/doc/bear-torrent"
+
+install -Dm755 "$binary" "$root/usr/bin/bear-torrent"
+strip "$root/usr/bin/bear-torrent"
+install -Dm644 assets/bear-torrent.png "$root/usr/share/icons/hicolor/256x256/apps/bear-torrent.png"
+install -Dm644 packaging/bear-torrent.desktop "$root/usr/share/applications/bear-torrent.desktop"
+install -Dm644 README.md "$doc/README.md"
+install -Dm644 -t "$doc" assets/fonts/OFL-*.txt
+
+# The newest C library features the program uses decide where it can run.
+glibc=$(objdump -T "$binary" | grep -oP 'GLIBC_\K[0-9.]+' | sort -V | tail -1)
+summary='Small desktop BitTorrent client'
+
+mkdir "$root/DEBIAN"
+cat > "$root/DEBIAN/control" <<CONTROL
+Package: bear-torrent
+Version: $version
+Architecture: amd64
+Maintainer: Bear Torrent <noreply@github.com>
+Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
+Section: net
+Priority: optional
+Depends: libc6 (>= $glibc), libgcc-s1, desktop-file-utils, libdbus-1-3, libegl1, libgl1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libxrandr2, xdg-utils
+Recommends: xdg-desktop-portal
+Description: $summary
+ Opens magnet links and .torrent files, shows what they contain before
+ saving anything, and blocks harmful links and torrents.
+CONTROL
+dpkg-deb --root-owner-group -Zxz --build "$root" "$output/bear-torrent-$version-linux-x64.deb"
+rm -r "$root/DEBIAN"
+
+# RPM finds the C library itself. The rest is loaded while running.
+cat > "$work/bear-torrent.spec" <<SPEC
+Name: bear-torrent
+Version: $version
+Release: 1
+Summary: $summary
+License: LicenseRef-Not-Specified
+Requires: libEGL.so.1()(64bit), libGL.so.1()(64bit), libdbus-1.so.3()(64bit)
+Requires: libwayland-client.so.0()(64bit), libwayland-cursor.so.0()(64bit), libwayland-egl.so.1()(64bit)
+Requires: libX11.so.6()(64bit), libX11-xcb.so.1()(64bit), libxcb.so.1()(64bit), libXcursor.so.1()(64bit)
+Requires: libXi.so.6()(64bit), libXrandr.so.2()(64bit)
+Requires: libxkbcommon.so.0()(64bit), libxkbcommon-x11.so.0()(64bit), desktop-file-utils, xdg-utils
+Recommends: xdg-desktop-portal
+
+%description
+Opens magnet links and .torrent files, shows what they contain before
+saving anything, and blocks harmful links and torrents.
+
+%install
+cp -a $root/. %{buildroot}/
+
+%files
+/usr/bin/bear-torrent
+/usr/share/applications/bear-torrent.desktop
+/usr/share/icons/hicolor/256x256/apps/bear-torrent.png
+%doc /usr/share/doc/bear-torrent
+SPEC
+rpmbuild --quiet -bb --target x86_64 --define "_topdir $work/rpm" --define '_build_id_links none' \
+  --define 'debug_package %{nil}' --define '_binary_payload w19.zstdio' "$work/bear-torrent.spec"
+cp "$work"/rpm/RPMS/x86_64/*.rpm "$output/bear-torrent-$version-linux-x64.rpm"
