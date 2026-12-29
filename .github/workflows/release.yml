@@ -20,7 +20,7 @@ env:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'e4a1447bc7b87cd744bdf83275846fe41546bf16')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '780b476f27b84ec729bb524c6214f1cc7f3aa37f')
     strategy:
       fail-fast: false
       matrix:
@@ -270,6 +270,22 @@ jobs:
             if ((Get-Item $type).GetValue('') -ne 'BearTorrent.Torrent') { throw 'Torrent files were not taken' }
             if ((Get-FileHash $exe).Hash -ne (Get-FileHash -LiteralPath $env:BEAR_EXE).Hash) { throw 'Wrong program' }
           }
+          function Invoke-BearUninstall {
+            # Exercise the registered silent uninstall command. NSIS starts
+            # its own temporary copy so it can remove the installed executable.
+            $uninstaller = Join-Path (Split-Path $exe) 'uninstall.exe'
+            $run = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+            if ($run.ExitCode) { throw "Uninstall failed: $($run.ExitCode)" }
+            $run.Dispose()
+            $limit = [Diagnostics.Stopwatch]::StartNew()
+            while (Test-Path -LiteralPath (Split-Path $exe)) {
+              if ($limit.Elapsed.TotalSeconds -ge 30) {
+                Get-ChildItem -LiteralPath (Split-Path $exe) -Force
+                throw 'Uninstall did not remove the program folder'
+              }
+              Start-Sleep -Milliseconds 250
+            }
+          }
           function Test-Removed {
             foreach ($path in $exe, (Split-Path $exe), $link, $command, $entry, $type, $notes) {
               if (Test-Path $path) { throw "Uninstalling left $path" }
@@ -277,8 +293,7 @@ jobs:
           }
           Install
           Install # An update over the same version.
-          Start-Process "$(Split-Path $exe)\uninstall.exe" "/S _?=$(Split-Path $exe)" -Wait
-          Remove-Item "$(Split-Path $exe)\uninstall.exe"; Remove-Item (Split-Path $exe)
+          Invoke-BearUninstall
           Test-Removed
           Install
           powershell -ExecutionPolicy Bypass -File integration\uninstall.ps1
@@ -290,12 +305,12 @@ jobs:
           New-Item 'HKCU:\Software\Classes\Other.Torrent\shell\open\command' -Value 'other.exe "%1"' -Force | Out-Null
           Start-Process $setup /S -Wait
           if ((Get-Item $type).GetValue('') -ne 'Other.Torrent') { throw 'Setup took .torrent from another app' }
-          Start-Process "$(Split-Path $exe)\uninstall.exe" "/S _?=$(Split-Path $exe)" -Wait
+          Invoke-BearUninstall
           if ((Get-Item $type).GetValue('') -ne 'Other.Torrent') { throw 'Uninstalling broke another app' }
           if (Test-Path "$type\OpenWithProgids") { throw 'Uninstalling left an entry' }
 
   publish:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'e4a1447bc7b87cd744bdf83275846fe41546bf16'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '780b476f27b84ec729bb524c6214f1cc7f3aa37f'))
     needs: [build, windows-test]
     runs-on: ubuntu-latest
     timeout-minutes: 10

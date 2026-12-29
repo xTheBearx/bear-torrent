@@ -138,8 +138,23 @@ Section "Uninstall"
   !insertmacro DeleteProgram
   Delete "$INSTDIR\bear-torrent.png"
   Delete "$INSTDIR\LICENSE.txt"
-  Delete "$INSTDIR\uninstall.exe"
-  RMDir "$INSTDIR"
+  ; Interactive and /S uninstalls run from a temporary copy. Windows on ARM
+  ; can keep the original launcher locked briefly after it has exited.
+  ; With _?= the calling script cleans up the in-place uninstaller instead.
+  ${If} $EXEDIR != $INSTDIR
+    StrCpy $1 120
+    retryLauncher:
+      Delete "$INSTDIR\uninstall.exe"
+      IfFileExists "$INSTDIR\uninstall.exe" 0 launcherRemoved
+      IntOp $1 $1 - 1
+      IntCmp $1 0 launcherBusy
+      Sleep 250
+      Goto retryLauncher
+    launcherBusy:
+      SetErrorLevel 2
+    launcherRemoved:
+      RMDir "$INSTDIR"
+  ${EndIf}
   Delete "$SMPROGRAMS\${NAME}.lnk"
   ReadRegStr $0 HKCU "${CLASSES}\magnet\shell\open\command" ""
   ${If} $0 == '"$INSTDIR\bear-torrent.exe" "%1"'

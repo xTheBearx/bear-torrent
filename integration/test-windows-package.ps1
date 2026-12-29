@@ -19,9 +19,34 @@ function Test-Source($Folder, $Expected, [hashtable]$Arguments = @{}) {
     }
 }
 
+function Test-LockedUninstaller {
+    $folder = Join-Path $env:LOCALAPPDATA 'Programs/Bear Torrent'
+    $binary = Join-Path $folder 'uninstall.exe'
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    Set-Content -LiteralPath $binary -Value 'test'
+    $attempts = [ref]0
+    function Start-Process {
+        $process = [pscustomobject]@{ ExitCode = 0 }
+        $process | Add-Member -MemberType ScriptMethod -Name Dispose -Value {}
+        $process
+    }
+    function Remove-Item([string]$LiteralPath, [switch]$Force) {
+        if ($LiteralPath -eq $binary) {
+            $attempts.Value++
+            if ($attempts.Value -eq 1) { throw [System.UnauthorizedAccessException]::new('Image in use') }
+        }
+        Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Force:$Force
+    }
+    & (Join-Path $PSScriptRoot 'uninstall.ps1')
+    if ($attempts.Value -ne 2 -or (Test-Path -LiteralPath $folder)) {
+        throw 'Uninstaller cleanup did not retry a locked executable'
+    }
+}
+
 $oldLocal = $env:LOCALAPPDATA
 try {
     $env:LOCALAPPDATA = Join-Path $work 'local'
+    Test-LockedUninstaller
     $files = Join-Path $work 'files'
     $root = Join-Path $work 'bear-torrent-test'
     $scripts = Join-Path $root 'integration'

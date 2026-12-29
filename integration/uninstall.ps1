@@ -6,11 +6,28 @@ $exe = Join-Path $dir 'bear-torrent.exe'
 # The setup program brings its own uninstaller.
 $setup = Join-Path $dir 'uninstall.exe'
 if (Test-Path -LiteralPath $setup) {
-    # It expects this folder last and without quotes, and only then waits until it is done.
+    # Run in place for a reliable exit code. Even after the process has
+    # exited, Windows on ARM can briefly keep the image file locked.
     $run = Start-Process -FilePath $setup -ArgumentList "/S _?=$dir" -Wait -PassThru
-    if ($run.ExitCode) { throw 'Could not remove Bear Torrent. Close it and try again.' }
-    Remove-Item -LiteralPath $setup -Force
-    if (-not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -LiteralPath $dir }
+    try {
+        if ($run.ExitCode -or (Test-Path -LiteralPath $exe)) {
+            throw 'Could not remove Bear Torrent. Close it and try again.'
+        }
+    } finally {
+        $run.Dispose()
+    }
+    $limit = [Diagnostics.Stopwatch]::StartNew()
+    while (Test-Path -LiteralPath $setup) {
+        try {
+            Remove-Item -LiteralPath $setup -Force -ErrorAction Stop
+        } catch [System.UnauthorizedAccessException], [System.IO.IOException] {
+            if ($limit.Elapsed.TotalSeconds -ge 30) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
+        Remove-Item -LiteralPath $dir
+    }
     Write-Host 'Bear Torrent removed. Downloads and settings were kept.'
     return
 }
