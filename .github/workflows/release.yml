@@ -53,7 +53,7 @@ jobs:
 
       - name: Install Linux tools
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xdg-utils libglib2.0-bin desktop-file-utils rpm pkg-config
+        run: sudo apt-get update && sudo apt-get install -y xdg-utils libglib2.0-bin desktop-file-utils rpm
 
       - name: Check
         run: |

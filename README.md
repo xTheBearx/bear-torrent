@@ -43,7 +43,7 @@ To uninstall, close the app and run `.\integration\uninstall.ps1`. Downloads and
 
 ### Linux
 
-Use a graphical session with OpenGL, a file dialogue portal, and xdg-utils. Debian and Ubuntu build packages include build-essential, pkg-config and cmake.
+Use a graphical session with OpenGL, a file dialogue portal, and xdg-utils. Debian and Ubuntu build packages include build-essential and cmake.
 
 ```sh
 cargo build --release --locked
