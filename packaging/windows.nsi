@@ -1,0 +1,128 @@
+; Windows setup program. Installs for the current user, without administrator rights.
+; makensis -DVERSION=1.2.3 -DBINARY=path\bear-torrent.exe -DOUTPUT=path\setup.exe windows.nsi
+Unicode true
+!include MUI2.nsh
+!include x64.nsh
+
+!define NAME "Bear Torrent"
+!define CLASSES "Software\Classes"
+!define CAPABILITIES "Software\BearTorrent\Capabilities"
+!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\BearTorrent"
+
+Name "${NAME}"
+OutFile "${OUTPUT}"
+RequestExecutionLevel user
+; Fixed, so that uninstalling can never remove files from a folder with other things in it.
+InstallDir "$LOCALAPPDATA\Programs\Bear Torrent"
+SetCompressor /SOLID lzma
+ManifestDPIAware true
+BrandingText "${NAME} ${VERSION}"
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey ProductName "${NAME}"
+VIAddVersionKey ProductVersion "${VERSION}"
+VIAddVersionKey FileVersion "${VERSION}"
+VIAddVersionKey FileDescription "${NAME} Setup"
+VIAddVersionKey LegalCopyright ""
+
+!define MUI_ICON "..\assets\bear-torrent.ico"
+!define MUI_UNICON "..\assets\bear-torrent.ico"
+!define MUI_WELCOMEPAGE_TEXT "This installs ${NAME} ${VERSION} for your account. Close ${NAME} if it is open.$\r$\n$\r$\nChoose Install to continue."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\bear-torrent.exe"
+!define MUI_FINISHPAGE_LINK "Choose ${NAME} for magnet links and .torrent files"
+!define MUI_FINISHPAGE_LINK_LOCATION "ms-settings:defaultapps"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "setup.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "setup.bmp"
+!define MUI_WELCOMEPAGE_TITLE "${NAME}"
+!define MUI_ABORTWARNING
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE English
+
+; Windows refuses to delete a running program. Stop before changing anything else.
+!macro DeleteProgram
+  ClearErrors
+  Delete "$INSTDIR\bear-torrent.exe"
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Close ${NAME}, then try again." /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+!macroend
+
+!macro RegisterType KIND
+  WriteRegStr HKCU "${CLASSES}\BearTorrent.${KIND}" "" "${NAME} (${KIND})"
+  WriteRegStr HKCU "${CLASSES}\BearTorrent.${KIND}\DefaultIcon" "" '"$INSTDIR\bear-torrent.exe",0'
+  WriteRegStr HKCU "${CLASSES}\BearTorrent.${KIND}\shell\open\command" "" '"$INSTDIR\bear-torrent.exe" "%1"'
+!macroend
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_OK|MB_ICONSTOP "${NAME} needs 64-bit Windows." /SD IDOK
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  SetRegView 64
+  ; Ignore a folder given with /D, for the reason above.
+  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Bear Torrent"
+FunctionEnd
+
+Function un.onInit
+  SetRegView 64
+FunctionEnd
+
+Section "Install"
+  !insertmacro DeleteProgram
+  SetOutPath "$INSTDIR"
+  File "/oname=bear-torrent.exe" "${BINARY}"
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\bear-torrent.exe"
+
+  !insertmacro RegisterType Magnet
+  !insertmacro RegisterType Torrent
+  WriteRegStr HKCU "${CLASSES}\BearTorrent.Magnet" "URL Protocol" ""
+  ; Take over magnet links only if no other app has them.
+  ReadRegStr $0 HKCR "magnet\shell\open\command" ""
+  ${If} $0 == ""
+    WriteRegStr HKCU "${CLASSES}\magnet" "" "URL:Magnet"
+    WriteRegStr HKCU "${CLASSES}\magnet" "URL Protocol" ""
+    WriteRegStr HKCU "${CLASSES}\magnet\shell\open\command" "" '"$INSTDIR\bear-torrent.exe" "%1"'
+  ${EndIf}
+  WriteRegStr HKCU "${CAPABILITIES}" "ApplicationName" "${NAME}"
+  WriteRegStr HKCU "${CAPABILITIES}" "ApplicationDescription" "Open magnet links and BitTorrent files"
+  WriteRegStr HKCU "${CAPABILITIES}\URLAssociations" "magnet" "BearTorrent.Magnet"
+  WriteRegStr HKCU "${CAPABILITIES}\FileAssociations" ".torrent" "BearTorrent.Torrent"
+  WriteRegStr HKCU "Software\RegisteredApplications" "${NAME}" "${CAPABILITIES}"
+
+  WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${NAME}"
+  WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\bear-torrent.exe"
+  WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKCU "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
+  SectionGetSize 0 $0
+  WriteRegDWORD HKCU "${UNINSTALL}" "EstimatedSize" $0
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+SectionEnd
+
+; Downloads and settings are kept.
+Section "Uninstall"
+  !insertmacro DeleteProgram
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR"
+  Delete "$SMPROGRAMS\${NAME}.lnk"
+  ReadRegStr $0 HKCU "${CLASSES}\magnet\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\bear-torrent.exe" "%1"'
+    DeleteRegKey HKCU "${CLASSES}\magnet"
+  ${EndIf}
+  DeleteRegKey HKCU "${CLASSES}\BearTorrent.Magnet"
+  DeleteRegKey HKCU "${CLASSES}\BearTorrent.Torrent"
+  DeleteRegKey HKCU "Software\BearTorrent"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "${NAME}"
+  DeleteRegKey HKCU "${UNINSTALL}"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+SectionEnd

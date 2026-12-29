@@ -2,6 +2,21 @@
 
 A Rust desktop BitTorrent client for Windows and Linux. Open a magnet link from Firefox, paste one into the app, or drop a local `.torrent` file onto its window. Each window runs one transfer using [librqbit](https://github.com/ikatson/rqbit) and [egui](https://github.com/emilk/egui).
 
+## Install
+
+Download the file for your system from the [latest release](https://github.com/xTheBearx/bear-torrent/releases/latest). To update, install the newer version over the old one.
+
+| System | File | How |
+|---|---|---|
+| Windows 10 and 11 | `…-windows-x64-setup.exe` | Open it. No administrator rights are needed. |
+| Ubuntu 22.04+, Debian 12+, Mint 21+ | `…-linux-x64.deb` | `sudo apt install ./bear-torrent-*.deb` |
+| Fedora | `…-linux-x64.rpm` | `sudo dnf install ./bear-torrent-*.rpm` |
+| Other Linux with glibc 2.35+ | `…-linux-x64.tar.gz` | Extract, then `bash integration/install.sh bear-torrent` |
+
+The Windows files are not code-signed, so Windows may warn you. The zip holds the program without an installer. Uninstall from Windows Settings, or with `sudo apt remove bear-torrent` or `sudo dnf remove bear-torrent`. Downloads and settings are kept.
+
+If another app opens magnet links, choose Bear Torrent under Default apps on Windows, or run `xdg-mime default bear-torrent.desktop x-scheme-handler/magnet` on Linux.
+
 ## Install from source
 
 Use a current stable [Rust toolchain](https://rustup.rs/) and run the commands from the repository root. All builds run locally. The first build downloads dependencies.
@@ -77,4 +92,4 @@ The Rust tests generate a torrent, use a loopback seed with DHT disabled, compar
 1. Set the new version in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and merge both to `main`.
 2. On GitHub, open **Actions → Release → Run workflow** on `main`.
 
-The workflow tests and builds the app on Windows and Linux, then creates the tag and the release. It stops if that version already exists. Edit `integration/release-notes.md` to change the release text.
+The workflow tests and builds the app on Windows and Linux, then creates the installers, tag and release. It stops if that version already exists. Edit `integration/release-notes.md` to change the release text.

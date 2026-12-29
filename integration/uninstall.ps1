@@ -3,6 +3,18 @@ $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Bear Torrent'
 $exe = Join-Path $dir 'bear-torrent.exe'
 
+# The setup program brings its own uninstaller.
+$setup = Join-Path $dir 'uninstall.exe'
+if (Test-Path -LiteralPath $setup) {
+    # It expects this folder last and without quotes, and only then waits until it is done.
+    $run = Start-Process -FilePath $setup -ArgumentList "/S _?=$dir" -Wait -PassThru
+    if ($run.ExitCode) { throw 'Could not remove Bear Torrent. Close it and try again.' }
+    Remove-Item -LiteralPath $setup -Force
+    if (-not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -LiteralPath $dir }
+    Write-Host 'Bear Torrent removed. Downloads and settings were kept.'
+    return
+}
+
 # Delete the program first. This fails if it is still running, before any other change.
 if (Test-Path -LiteralPath $exe) {
     try { Remove-Item -LiteralPath $exe -Force }

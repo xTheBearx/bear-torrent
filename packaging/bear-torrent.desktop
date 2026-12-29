@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Bear Torrent
+Comment=Open magnet links and BitTorrent files
+Exec=bear-torrent %u
+Icon=bear-torrent
+StartupWMClass=bear-torrent
+Terminal=false
+Categories=Network;FileTransfer;P2P;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
