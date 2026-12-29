@@ -99,7 +99,7 @@ fn review_panel(ui: &mut egui::Ui, plan: &Review) -> bool {
         ui.colored_label(
             AMBER,
             format!(
-                "{} of {count} {noun} already here. Resuming checks existing files and \
+                "Already here: {} of {count} {noun}. Resuming checks existing files and \
                  overwrites any parts that do not match this torrent.",
                 plan.existing
             ),
