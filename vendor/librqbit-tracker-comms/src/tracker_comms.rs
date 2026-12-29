@@ -21,6 +21,7 @@ use tracing::trace;
 use tracing::trace_span;
 use url::Url;
 
+use crate::guard;
 use crate::tracker_comms_http;
 use crate::tracker_comms_udp;
 use crate::tracker_comms_udp::UdpTrackerClient;
@@ -34,7 +35,6 @@ pub struct TrackerComms {
     tx: Sender,
     // This MUST be set as trackers don't work with 0 port.
     announce_port: u16,
-    reqwest_client: reqwest::Client,
     key: u32,
 }
 
@@ -147,7 +147,8 @@ impl TrackerComms {
         stats: Box<dyn TorrentStatsProvider>,
         force_interval: Option<Duration>,
         announce_port: u16,
-        reqwest_client: reqwest::Client,
+        // Bear Torrent patch: guard::get builds a client per request instead.
+        _reqwest_client: reqwest::Client,
         udp_client: UdpTrackerClient,
     ) -> Option<BoxStream<'static, SocketAddr>> {
         let trackers = trackers
@@ -160,6 +161,8 @@ impl TrackerComms {
                     None
                 }
             })
+            // Bear Torrent patch: a torrent can list thousands.
+            .take(guard::MAX_TRACKERS)
             .collect::<Vec<_>>();
         if trackers.is_empty() {
             debug!(?info_hash, "trackers list is empty");
@@ -179,7 +182,6 @@ impl TrackerComms {
                 force_tracker_interval: force_interval,
                 tx,
                 announce_port,
-                reqwest_client,
                 key: rand::random(),
             });
             let mut futures = FuturesUnordered::new();
@@ -290,11 +292,8 @@ impl TrackerComms {
         }
         url.set_query(Some(&queries));
 
-        let response: reqwest::Response = self.reqwest_client.get(url).send().await?;
-        if !response.status().is_success() {
-            anyhow::bail!("tracker responded with {:?}", response.status());
-        }
-        let bytes = response.bytes().await?;
+        // Bear Torrent patch: checks every address and limits the reply.
+        let (bytes, local) = guard::get(url, tracker_url).await?;
         if let Ok((error, _)) =
             bencode::from_bytes_with_rest::<tracker_comms_http::TrackerError>(&bytes)
         {
@@ -310,10 +309,10 @@ impl TrackerComms {
             })?
             .0;
 
-        for peer in response.iter_peers() {
+        for peer in response.iter_peers().filter(|p| guard::usable_peer(*p, local)) {
             self.tx.send(peer).await?;
         }
-        Ok(Duration::from_secs(
+        Ok(guard::interval(
             response.min_interval.unwrap_or(response.interval),
         ))
     }
@@ -422,12 +421,14 @@ impl TrackerComms {
         match client.announce(addr, request).await {
             Ok(response) => {
                 trace!(len = response.addrs.len(), "received announce response");
+                let local = !guard::is_public(addr.ip());
                 for addr in response.addrs {
+                    if !guard::usable_peer(addr, local) {
+                        continue;
+                    }
                     self.tx.send(addr).await.context("rx closed")?;
                 }
-                let sleep = response.interval.max(5);
-                let sleep = Duration::from_secs(sleep as u64);
-                Ok(sleep)
+                Ok(guard::interval(response.interval as u64))
             }
             Err(e) => {
                 debug!(?addr, "error reading announce response: {e:#}");

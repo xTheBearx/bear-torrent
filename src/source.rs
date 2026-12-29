@@ -66,8 +66,11 @@ pub fn local_path(input: &str) -> Result<PathBuf> {
         PathBuf::from(input)
     };
     let name = path.to_string_lossy();
+    // Opening a network path can send the user's Windows login to a stranger.
+    // Windows accepts either slash, and \??\ as a longer spelling.
+    let slashes = name.replace('\\', "/");
     ensure!(
-        !name.starts_with(r"\\") && !name.starts_with("//") && !name.contains("://"),
+        !slashes.starts_with("//") && !slashes.starts_with("/??/") && !name.contains("://"),
         "Network paths are disabled"
     );
     ensure!(
@@ -137,6 +140,66 @@ mod tests {
         }
     }
 
+    /// Damage good links in many ways. None may crash the parser, and whatever
+    /// it accepts must be a clean link that the engine reads the same way.
+    #[test]
+    fn mangled_links_are_refused_or_cleaned() {
+        let base = format!("{LINK}&dn=a%20b&tr=udp%3A%2F%2Fexample.org%3A80&xs=http://x&so=1");
+        let bits = [
+            "%",
+            "%00",
+            "%0a",
+            "\0",
+            "\n",
+            "é",
+            "\u{202e}",
+            "&",
+            "=",
+            "#",
+            "?",
+            "//",
+            "@",
+            ":",
+            "xt=",
+            "urn:btih:",
+            "&tr=http://[::1]:99999/",
+            "&tr=javascript:x",
+            "magnet:",
+            " ",
+        ];
+        let mut seed = 1u64;
+        let mut next = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let mut accepted = 0;
+        for _ in 0..20_000 {
+            let mut chars: Vec<char> = base.chars().collect();
+            for _ in 0..=next(3) {
+                let at = next(chars.len());
+                let end = (at + next(12)).min(chars.len());
+                let bit = bits[next(bits.len())];
+                chars.splice(at..end, bit.chars());
+            }
+            let text: String = chars.into_iter().collect();
+            let _ = parse(&text);
+            let Ok(link) = magnet(&text) else { continue };
+            accepted += 1;
+            assert_eq!(magnet(&link).unwrap(), link);
+            assert!(librqbit::Magnet::parse(&link).unwrap().as_id20().is_some());
+            for (key, value) in Url::parse(&link).unwrap().query_pairs() {
+                match &*key {
+                    "xt" => {}
+                    "tr" => assert!(Url::parse(&value).unwrap().host().is_some()),
+                    other => panic!("{other} was kept from {text:?}"),
+                }
+            }
+        }
+        assert!(accepted > 1000);
+    }
+
     #[test]
     fn rejects_bad_input() {
         for bad in [
@@ -146,7 +209,19 @@ mod tests {
         ] {
             assert!(magnet(bad).is_err());
         }
-        assert!(local_path("file://server/foo.torrent").is_err());
+        for bad in [
+            "file://server/foo.torrent",
+            "file:/%2Fserver/foo.torrent",
+            "file:///%5C%5Cserver/foo.torrent",
+            r"\\server\share\foo.torrent",
+            r"\/server\share\foo.torrent",
+            r"/\server/share/foo.torrent",
+            r"\\?\UNC\server\share\foo.torrent",
+            r"\??\UNC\server\share\foo.torrent",
+            "https://example.org/foo.torrent",
+        ] {
+            assert!(local_path(bad).is_err(), "{bad}");
+        }
         assert!(local_path("test.torrent.exe").is_err());
         assert!(local_path("A B.TORRENT").is_ok());
     }

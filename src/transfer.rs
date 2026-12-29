@@ -1,8 +1,11 @@
-use crate::source;
-use anyhow::Result;
+use crate::{
+    safety::{self, Risk},
+    source,
+};
+use anyhow::{ensure, Context, Result};
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListenerOptions, Session,
-    SessionOptions, TorrentStatsState as State,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListOnlyResponse,
+    ListenerOptions, Session, SessionOptions, TorrentStatsState as State,
 };
 use std::{
     path::{Path, PathBuf},
@@ -30,9 +33,16 @@ impl Phase {
 }
 
 /// What the torrent would write, shown before anything is saved.
-#[derive(Default, Debug)]
+pub struct ReviewFile {
+    pub name: String,
+    pub len: u64,
+    pub exists: bool,
+    pub risk: Option<Risk>,
+}
+
+#[derive(Default)]
 pub struct Review {
-    pub files: Vec<(String, u64)>,
+    pub files: Vec<ReviewFile>,
     pub total: u64,
     /// Files already present in the destination.
     pub existing: usize,
@@ -75,7 +85,14 @@ pub fn start(input: String, folder: PathBuf, seed: bool) -> Transfer {
         ..Default::default()
     });
     tokio::spawn(async move {
-        let result = run(input, folder, seed, None, rx, &tx).await;
+        let updates = tx.clone();
+        let work = tokio::spawn(async move { run(input, folder, seed, None, rx, &updates).await });
+        // A crash in the engine must not leave the window waiting forever.
+        let result = work.await.unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "the torrent engine stopped unexpectedly. The torrent may be damaged"
+            ))
+        });
         tx.send_modify(|p| {
             p.ready = false;
             p.rates.clear();
@@ -101,7 +118,10 @@ fn explain(error: &str) -> String {
         return "The disk is full. Free some space, then try again.".into();
     }
     let text = error.split("Stack backtrace:").next().unwrap_or(error);
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = safety::clean(text);
+    if line.starts_with(safety::BLOCKED) {
+        return line;
+    }
     format!("Transfer failed: {line}")
 }
 
@@ -113,26 +133,64 @@ fn used_space(meta: &std::fs::Metadata) -> u64 {
     meta.len()
 }
 
-fn review(output: &Path, files: Vec<(PathBuf, u64)>) -> Review {
+/// Check the files against the disk. Paths are relative to the download folder.
+fn review(base: &Path, files: &[(PathBuf, u64)]) -> Result<Review> {
+    let found = safety::check_disk(base, files)?;
     let mut r = Review {
         // The folder may not exist yet, so ask about its closest existing parent.
-        free: output
+        free: base
             .ancestors()
             .find(|p| p.is_dir())
             .and_then(|p| fs4::available_space(p).ok()),
         ..Default::default()
     };
-    for (name, len) in files {
-        let mut have = 0;
-        if let Ok(meta) = output.join(&name).symlink_metadata() {
-            r.existing += 1;
-            have = used_space(&meta).min(len);
-        }
+    for ((path, len), meta) in files.iter().zip(found) {
+        r.existing += usize::from(meta.is_some());
         r.total += len;
-        r.needed += len - have;
-        r.files.push((name.display().to_string(), len));
+        r.needed += len - meta.as_ref().map_or(0, |m| used_space(m).min(*len));
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        r.files.push(ReviewFile {
+            name: path.display().to_string(),
+            len: *len,
+            exists: meta.is_some(),
+            risk: safety::risk(&name),
+        });
     }
-    r
+    // Put what needs attention where it will be seen.
+    r.files.sort_by_key(|f| match f.risk {
+        Some(Risk::Disguised) => 0,
+        Some(Risk::Program) => 1,
+        None => 2,
+    });
+    Ok(r)
+}
+
+/// Every file the torrent would create, relative to the download folder.
+fn wanted_files(found: &ListOnlyResponse, base: &Path) -> Result<Vec<(PathBuf, u64)>> {
+    let outside = || format!("{}it would save outside the folder.", safety::BLOCKED);
+    let root = found
+        .output_folder
+        .strip_prefix(base)
+        .ok()
+        .with_context(outside)?;
+    let root: Vec<_> = root
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let (paths, sizes): (Vec<_>, Vec<_>) = found
+        .info
+        .iter_file_details()
+        .filter(|f| !f.attrs().padding)
+        .map(|f| {
+            let parts = f.filename.iter_components().map(|c| c.into_owned());
+            (root.iter().cloned().chain(parts).collect::<Vec<_>>(), f.len)
+        })
+        .unzip();
+    safety::check_paths(&paths, cfg!(windows))?;
+    #[cfg(unix)]
+    safety::check_open_files(paths.len())?;
+    let files = paths.iter().map(|p| p.iter().collect()).zip(sizes);
+    Ok(files.collect())
 }
 
 async fn open_session(folder: PathBuf, local_only: bool) -> Result<Arc<Session>> {
@@ -167,15 +225,16 @@ async fn run(
     let torrent = source::parse(input.trim())?;
     let session = tokio::select! {
         _ = rx.recv() => return Ok(false),
-        s = open_session(folder, peer.is_some()) => s?,
+        s = open_session(folder.clone(), peer.is_some()) => s?,
     };
-    let result = transfer(&session, torrent, seed, peer, &mut rx, tx).await;
+    let result = transfer(&session, &folder, torrent, seed, peer, &mut rx, tx).await;
     session.stop().await;
     result
 }
 
 async fn transfer(
     session: &Arc<Session>,
+    folder: &Path,
     torrent: AddTorrent<'static>,
     seed: bool,
     peer: Option<std::net::SocketAddr>,
@@ -194,17 +253,15 @@ async fn transfer(
     let AddTorrentResponse::ListOnly(found) = response else {
         anyhow::bail!("Missing torrent details");
     };
-    let files = found
-        .info
-        .iter_file_details()
-        .filter(|f| !f.attrs().padding)
-        .map(|f| (f.filename.to_pathbuf(), f.len))
-        .collect();
-    let output = found.output_folder.clone();
-    let plan = Arc::new(tokio::task::spawn_blocking(move || review(&output, files)).await?);
+    let files = Arc::new(wanted_files(&found, folder)?);
+    let look = || {
+        let (folder, files) = (folder.to_path_buf(), files.clone());
+        tokio::task::spawn_blocking(move || review(&folder, &files))
+    };
+    let plan = Arc::new(look().await??);
     tx.send_replace(Progress {
         phase: Phase::Review,
-        title: found.info.name().unwrap_or_default().into_owned(),
+        title: safety::clean(&found.info.name().unwrap_or_default()),
         status: "Ready to start".into(),
         total: plan.total,
         review: Some(plan.clone()),
@@ -218,6 +275,12 @@ async fn transfer(
         }
     }
 
+    // Time has passed since the review. Never touch a file it did not mention.
+    ensure!(
+        look().await??.existing <= plan.existing,
+        "{}files appeared in the folder after the review. Review the torrent again.",
+        safety::BLOCKED
+    );
     let mut peers = found.seen_peers;
     peers.extend(peer);
     let options = AddTorrentOptions {
@@ -230,6 +293,13 @@ async fn transfer(
         .await?
         .into_handle()
         .ok_or_else(|| anyhow::anyhow!("Missing torrent handle"))?;
+    #[cfg(windows)]
+    let mut unmarked = Some(
+        files
+            .iter()
+            .map(|(p, _)| folder.join(p))
+            .collect::<Vec<_>>(),
+    );
     let mut ticks = tokio::time::interval(Duration::from_millis(450));
     loop {
         let s = handle.stats();
@@ -237,10 +307,17 @@ async fn transfer(
             anyhow::bail!("{error}");
         }
         let paused = matches!(s.state, State::Paused);
+        #[cfg(windows)]
+        if !matches!(s.state, State::Initializing { .. }) {
+            if let Some(files) = unmarked.take() {
+                tokio::task::spawn_blocking(move || safety::mark_from_internet(&files)).await?;
+            }
+        }
         let status = match s.state {
             State::Initializing { .. } => "Checking files",
             State::Paused => "Paused",
-            State::Live if s.finished => "Seeding",
+            State::Live if s.finished && seed => "Seeding",
+            State::Live if s.finished => "Finishing",
             State::Live => "Downloading",
             State::Error => anyhow::bail!("Torrent engine error"),
         };
@@ -259,7 +336,7 @@ async fn transfer(
         });
         tx.send_replace(Progress {
             phase: if paused { Phase::Paused } else { Phase::Active },
-            title: handle.name().unwrap_or_default(),
+            title: safety::clean(&handle.name().unwrap_or_default()),
             status: status.into(),
             bytes: s.progress_bytes,
             total: s.total_bytes,
@@ -302,12 +379,19 @@ mod tests {
         fs::write(dir.path().join("a"), vec![1; 100_000]).unwrap();
         let r = review(
             dir.path(),
-            vec![("a".into(), 100_000), ("sub/b".into(), 50_000)],
+            &[("a".into(), 100_000), ("sub/b.exe".into(), 50_000)],
+        )
+        .unwrap();
+        // Programs come first.
+        assert_eq!(
+            (r.files[0].risk, r.files[0].exists),
+            (Some(Risk::Program), false)
         );
+        assert!(r.files[1].exists);
         assert_eq!((r.existing, r.total, r.files.len()), (1, 150_000, 2));
         assert_eq!(r.needed, 50_000);
         assert!(r.free.is_some());
-        let missing = review(&dir.path().join("x/y"), vec![("a".into(), 10)]);
+        let missing = review(&dir.path().join("x/y"), &[("a".into(), 10)]).unwrap();
         assert_eq!((missing.existing, missing.needed), (0, 10));
         assert!(missing.free.is_some());
     }
@@ -352,7 +436,10 @@ mod tests {
                     .clone();
                 let plan = p.review.unwrap();
                 assert_eq!((plan.existing, plan.total), (existing, 400_000));
-                assert_eq!(plan.files, [("test.bin".to_string(), 400_000)]);
+                assert_eq!(
+                    (&*plan.files[0].name, plan.files[0].len),
+                    ("test.bin", 400_000)
+                );
                 assert_eq!(dst.path().join("test.bin").exists(), existing == 1);
                 control.send(Action::Begin)?;
                 Ok::<_, anyhow::Error>(())
@@ -366,6 +453,8 @@ mod tests {
             .await??;
             assert!(finished);
             assert_eq!(tx.borrow().bytes, bytes.len() as u64);
+            #[cfg(windows)]
+            assert!(safety::is_marked(&dst.path().join("test.bin")));
             assert_eq!(fs::read(dst.path().join("test.bin"))?, bytes);
             fs::write(dst.path().join("test.bin"), &bytes[..1000])?;
         }

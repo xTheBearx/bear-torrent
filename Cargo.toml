@@ -14,6 +14,9 @@ rfd = "0.18"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 url = "2"
 
+[target.'cfg(unix)'.dependencies]
+rlimit = "0.11"
+
 [dev-dependencies]
 tempfile = "3"
 
@@ -25,7 +28,10 @@ winresource = "0.1"
 [patch.crates-io]
 # Replaces the unmaintained chrono with std.
 librqbit-dht = { path = "vendor/librqbit-dht" }
-# Falls back to IPv4. Without this the engine cannot start on systems without IPv6.
+# Rejects torrents whose sizes crash the parser or wrap around.
+librqbit-core = { path = "vendor/librqbit-core" }
+# Limits what a tracker can make the app do, and falls back to IPv4. Without that the
+# engine cannot start on systems without IPv6.
 librqbit-tracker-comms = { path = "vendor/librqbit-tracker-comms" }
 # Uses a ringbuf release with the fix for RUSTSEC-2026-0293.
 librqbit-utp = { path = "vendor/librqbit-utp" }
