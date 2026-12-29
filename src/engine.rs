@@ -1,0 +1,247 @@
+//! One torrent engine for every transfer. It runs only while a transfer needs it,
+//! and only on the network the user chose.
+
+use crate::{
+    network::{self, Choice, Network},
+    safety,
+};
+use anyhow::Result;
+use librqbit::{limits::LimitsConfig, DhtSessionConfig, ListenerOptions, Session, SessionOptions};
+use std::{
+    num::NonZeroU32,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use tokio::sync::watch;
+
+/// Bytes per second. None is unlimited.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub struct Limits {
+    pub down: Option<NonZeroU32>,
+    pub up: Option<NonZeroU32>,
+}
+
+struct Shared {
+    /// For tests: stay on this computer.
+    local: bool,
+    limits: Mutex<Limits>,
+    choice: Mutex<Choice>,
+    network: watch::Sender<Network>,
+    open: tokio::sync::Mutex<Option<(Network, Arc<Session>)>>,
+    users: AtomicUsize,
+    files: AtomicUsize,
+}
+
+#[derive(Clone)]
+pub struct Engine(Arc<Shared>);
+
+/// Keeps the engine running.
+pub struct Lease {
+    engine: Engine,
+    pub session: Arc<Session>,
+    /// Stop using the session when this is no longer the current network.
+    pub network: Network,
+}
+
+/// Files that a transfer keeps open.
+pub struct OpenFiles(Engine, usize);
+
+impl Engine {
+    pub fn new(limits: Limits, choice: Choice, local: bool) -> Self {
+        let engine = Self(Arc::new(Shared {
+            local,
+            limits: limits.into(),
+            network: watch::channel(network::find(&choice)).0,
+            choice: choice.into(),
+            open: Default::default(),
+            users: 0.into(),
+            files: 0.into(),
+        }));
+        // Notice when the chosen network goes away or comes back.
+        let shared = Arc::downgrade(&engine.0);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let Some(engine) = shared.upgrade().map(Engine) else {
+                    return;
+                };
+                let _ = tokio::task::spawn_blocking(move || engine.look()).await;
+            }
+        });
+        engine
+    }
+
+    pub fn set_limits(&self, limits: Limits) {
+        *self.0.limits.lock().unwrap() = limits;
+        let engine = self.clone();
+        tokio::spawn(async move {
+            if let Some((_, session)) = &*engine.0.open.lock().await {
+                let limits = *engine.0.limits.lock().unwrap();
+                session.ratelimits.set_download_bps(limits.down);
+                session.ratelimits.set_upload_bps(limits.up);
+            }
+        });
+    }
+
+    /// Use only this from now on.
+    pub fn choose(&self, choice: Choice) {
+        *self.0.choice.lock().unwrap() = choice;
+        self.look();
+    }
+
+    fn look(&self) {
+        // Held throughout, so that an older look cannot undo a newer choice.
+        let choice = self.0.choice.lock().unwrap();
+        let now = network::find(&choice);
+        let changed = self.0.network.send_if_modified(|old| {
+            let changed = *old != now;
+            *old = now;
+            changed
+        });
+        if changed {
+            self.close(|engine, on| *on != *engine.0.network.borrow());
+        }
+    }
+
+    fn close(&self, when: fn(&Engine, &Network) -> bool) {
+        let engine = self.clone();
+        tokio::spawn(async move {
+            let mut open = engine.0.open.lock().await;
+            if open.as_ref().is_some_and(|(on, _)| when(&engine, on)) {
+                if let Some((_, session)) = open.take() {
+                    session.stop().await;
+                }
+            }
+        });
+    }
+
+    pub fn network(&self) -> watch::Receiver<Network> {
+        self.0.network.subscribe()
+    }
+
+    /// Start the engine if needed. Waits while the chosen network is missing.
+    pub async fn lease(&self) -> Result<Lease> {
+        let mut current = self.network();
+        let mut tries = 0;
+        loop {
+            let network = current.borrow_and_update().clone();
+            if matches!(network, Network::Missing(_)) {
+                current.changed().await?;
+                continue;
+            }
+            let mut open = self.0.open.lock().await;
+            if let Some((_, old)) = open.take_if(|(on, _)| *on != network) {
+                old.stop().await;
+            }
+            let session = match &*open {
+                Some((_, session)) => session.clone(),
+                None => {
+                    let limits = *self.0.limits.lock().unwrap();
+                    match open_session(&network, limits, self.0.local).await {
+                        Ok(session) => session,
+                        Err(e) => {
+                            // An adapter that comes or goes can need a moment.
+                            tries += 1;
+                            if network == Network::Any || tries > 15 {
+                                return Err(e);
+                            }
+                            drop(open);
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            continue;
+                        }
+                    }
+                }
+            };
+            *open = Some((network.clone(), session.clone()));
+            self.0.users.fetch_add(1, SeqCst);
+            return Ok(Lease {
+                engine: self.clone(),
+                session,
+                network,
+            });
+        }
+    }
+
+    /// How many more files the system lets the app open.
+    #[cfg(unix)]
+    pub fn most_files(&self) -> Option<usize> {
+        Some(safety::most_open_files().saturating_sub(self.0.files.load(SeqCst)))
+    }
+    #[cfg(not(unix))]
+    pub fn most_files(&self) -> Option<usize> {
+        let _ = safety::BLOCKED;
+        None
+    }
+
+    pub fn open_files(&self, count: usize) -> OpenFiles {
+        self.0.files.fetch_add(count, SeqCst);
+        OpenFiles(self.clone(), count)
+    }
+}
+
+impl Drop for OpenFiles {
+    fn drop(&mut self) {
+        self.0 .0.files.fetch_sub(self.1, SeqCst);
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if self.engine.0.users.fetch_sub(1, SeqCst) == 1 {
+            self.engine
+                .close(|engine, _| engine.0.users.load(SeqCst) == 0);
+        }
+    }
+}
+
+pub async fn open_session(network: &Network, limits: Limits, local: bool) -> Result<Arc<Session>> {
+    let options = |ipv4_only| {
+        let bind_device_name = match network {
+            Network::Only(adapter) => Some(adapter.name.clone()),
+            _ => None,
+        };
+        SessionOptions {
+            dht: (!local).then(|| DhtSessionConfig {
+                persistence: None,
+                ..Default::default()
+            }),
+            listen: Some(ListenerOptions {
+                ipv4_only,
+                ..Default::default()
+            }),
+            bind_device_name,
+            disable_local_service_discovery: true,
+            ratelimits: LimitsConfig {
+                upload_bps: limits.up,
+                download_bps: limits.down,
+            },
+            ipv4_only,
+            ..Default::default()
+        }
+    };
+    // Transfers bring their own folder.
+    let folder = PathBuf::new();
+    let one_adapter_on_windows = cfg!(windows) && matches!(network, Network::Only(_));
+    if !one_adapter_on_windows {
+        if let Ok(session) = Session::new_with_opts(folder.clone(), options(false)).await {
+            return Ok(session);
+        }
+        // Some systems have IPv6 turned off.
+    }
+    Session::new_with_opts(folder, options(true)).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_starts_until_the_chosen_network_is_there() {
+    let missing = Choice::Adapter("no such".into());
+    let engine = Engine::new(Limits::default(), missing, true);
+    let short = Duration::from_millis(500);
+    assert!(tokio::time::timeout(short, engine.lease()).await.is_err());
+    assert!(engine.0.open.lock().await.is_none());
+    engine.choose(Choice::Any);
+    assert_eq!(engine.lease().await.unwrap().network, Network::Any);
+}

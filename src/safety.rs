@@ -85,8 +85,8 @@ pub fn check_paths(paths: &[Vec<String>], windows: bool) -> Result<()> {
     );
     let key = |parts: &[String]| {
         let path = parts.join("/");
-        // Windows would save A.txt and a.txt to the same file.
-        if windows {
+        // Windows and macOS would save A.txt and a.txt to the same file.
+        if windows || cfg!(target_os = "macos") {
             path.to_lowercase()
         } else {
             path
@@ -250,7 +250,9 @@ mod tests {
         check_paths(&good, true).unwrap();
         check_paths(&good, false).unwrap();
         // Fine on Linux, but not on Windows.
-        check_paths(&paths(&["Who? What: A Story", "a.txt", "A.txt"]), false).unwrap();
+        check_paths(&paths(&["Who? What: A Story"]), false).unwrap();
+        let cases = check_paths(&paths(&["a.txt", "A.txt"]), false);
+        assert_eq!(cases.is_ok(), !cfg!(target_os = "macos"));
     }
 
     #[test]

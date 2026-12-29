@@ -15,8 +15,9 @@ pub fn magnet(input: &str) -> Result<String> {
         url.scheme() == "magnet" && url.host().is_none() && url.path().is_empty(),
         "Expected magnet:?xt=urn:btih:..."
     );
-    let mut clean = Url::parse("magnet:?")?;
-    let mut found = false;
+    let mut v1 = None;
+    let mut v2 = None;
+    let mut trackers = Vec::new();
     for (key, value) in url.query_pairs() {
         match key.as_ref() {
             "xt" if value
@@ -26,7 +27,7 @@ pub fn magnet(input: &str) -> Result<String> {
                 // The engine only decodes uppercase base32. Hex is case-insensitive.
                 let hash = value[9..].to_ascii_uppercase();
                 ensure!(
-                    !found
+                    v1.is_none()
                         && ((hash.len() == 40 && hash.bytes().all(|c| c.is_ascii_hexdigit()))
                             || (hash.len() == 32
                                 && hash
@@ -34,10 +35,17 @@ pub fn magnet(input: &str) -> Result<String> {
                                     .all(|c| c.is_ascii_alphabetic() || matches!(c, b'2'..=b'7')))),
                     "Invalid or duplicate torrent hash"
                 );
-                clean
-                    .query_pairs_mut()
-                    .append_pair("xt", &format!("urn:btih:{hash}"));
-                found = true;
+                v1 = Some(format!("urn:btih:{hash}"));
+            }
+            // 1220 stands for a SHA-256 hash.
+            "xt" if value
+                .get(..13)
+                .is_some_and(|s| s.eq_ignore_ascii_case("urn:btmh:1220")) =>
+            {
+                let hash = value[13..].to_ascii_lowercase();
+                let valid =
+                    v2.is_none() && hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit());
+                v2 = Some(valid.then(|| format!("urn:btmh:1220{hash}")));
             }
             "tr" => {
                 // Skip trackers the engine cannot use, such as wss:// ones from
@@ -46,13 +54,23 @@ pub fn magnet(input: &str) -> Result<String> {
                     matches!(t.scheme(), "http" | "https" | "udp") && t.host().is_some()
                 });
                 if usable {
-                    clean.query_pairs_mut().append_pair("tr", &value);
+                    trackers.push(value);
                 }
             }
             _ => {}
         }
     }
-    ensure!(found, "A BitTorrent v1 hash is required");
+    // A torrent with both hashes is used as v1, so its v2 hash does not matter.
+    let hash = match (v1, v2) {
+        (Some(hash), _) | (None, Some(Some(hash))) => hash,
+        (None, Some(None)) => bail!("Invalid or duplicate torrent hash"),
+        (None, None) => bail!("The link has no BitTorrent hash"),
+    };
+    let mut clean = Url::parse("magnet:?")?;
+    clean.query_pairs_mut().append_pair("xt", &hash);
+    for tracker in trackers {
+        clean.query_pairs_mut().append_pair("tr", &tracker);
+    }
     Ok(clean.to_string())
 }
 
@@ -137,6 +155,40 @@ mod tests {
                 parsed.as_id20().unwrap().as_string(),
                 "0123456789abcdef0123456789abcdef01234567"
             );
+        }
+    }
+
+    #[test]
+    fn a_v2_hash_is_used_when_there_is_no_v1_hash() {
+        let hash = "0123456789abcdef".repeat(4);
+        let v2 = format!("xt=urn:btmh:1220{hash}");
+        for link in [
+            format!("magnet:?{v2}&dn=x"),
+            format!("magnet:?{}", v2.to_ascii_uppercase().replace("XT=", "xt=")),
+        ] {
+            let clean = magnet(&link).unwrap();
+            assert_eq!(magnet(&clean).unwrap(), clean);
+            let parsed = librqbit::Magnet::parse(&clean).unwrap();
+            assert_eq!(parsed.as_id32().unwrap().as_string(), hash);
+            assert!(parsed.as_id20().is_none());
+        }
+        // In either order, and even if the v2 hash is damaged.
+        for both in [
+            format!("{LINK}&{v2}"),
+            format!("magnet:?{v2}&{}", &LINK[8..]),
+            format!("{LINK}&xt=urn:btmh:1220abc"),
+        ] {
+            assert_eq!(magnet(&both).unwrap(), magnet(LINK).unwrap());
+        }
+        for bad in [
+            format!("magnet:?{v2}0"),
+            format!("magnet:?{}", &v2[..v2.len() - 1]),
+            format!("magnet:?{}", v2.replace("01", "0g")),
+            format!("magnet:?{v2}&{v2}"),
+            format!("magnet:?xt=urn:btmh:1114{hash}"),
+            format!("magnet:?xt=urn:btmh:1220{}", "a".repeat(56)),
+        ] {
+            assert!(magnet(&bad).is_err(), "{bad}");
         }
     }
 

@@ -1,17 +1,18 @@
 use crate::{
+    engine::{Engine, Lease},
+    network::Network,
     safety::{self, Risk},
     source,
     storage::Partial,
+    system,
 };
 use anyhow::{ensure, Context, Result};
 use librqbit::{
-    limits::LimitsConfig, storage::StorageFactoryExt, AddTorrent, AddTorrentOptions,
-    AddTorrentResponse, DhtSessionConfig, ListOnlyResponse, ListenerOptions, Session,
-    SessionOptions, TorrentStatsState as State,
+    storage::StorageFactoryExt, AddTorrent, AddTorrentOptions, AddTorrentResponse,
+    ListOnlyResponse, TorrentStatsState as State,
 };
 use std::{
     collections::HashSet,
-    num::NonZeroU32,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -33,6 +34,32 @@ pub enum Phase {
 impl Phase {
     pub fn ended(self) -> bool {
         matches!(self, Self::Complete | Self::Stopped | Self::Failed)
+    }
+}
+
+/// What goes on now.
+#[derive(Clone, Debug)]
+pub struct Rates {
+    pub down: String,
+    pub up: String,
+    /// To sort by.
+    pub speed: f64,
+    pub peers: u32,
+    pub left: Option<String>,
+}
+
+impl std::fmt::Display for Rates {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let peers = if self.peers == 1 { "peer" } else { "peers" };
+        write!(
+            f,
+            "↓ {} · ↑ {} · {} {peers}",
+            self.down, self.up, self.peers
+        )?;
+        match &self.left {
+            Some(left) => write!(f, " · {left} left"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -80,11 +107,24 @@ impl Review {
     }
 }
 
-/// Bytes per second. None is unlimited.
-#[derive(Default, Clone, Copy, PartialEq, Debug)]
-pub struct Limits {
-    pub down: Option<NonZeroU32>,
-    pub up: Option<NonZeroU32>,
+/// What is needed to start the same transfer again later.
+pub struct Torrent {
+    pub hash: String,
+    /// The contents of its .torrent file.
+    pub bytes: Vec<u8>,
+}
+
+/// A transfer to run.
+#[derive(Clone)]
+pub struct Job {
+    /// A magnet link or the path of a .torrent file.
+    pub input: String,
+    pub folder: PathBuf,
+    pub seed: bool,
+    /// The files to leave out, if the user has already accepted the review.
+    pub accepted: Option<HashSet<usize>>,
+    /// For tests: a known peer.
+    pub peer: Option<std::net::SocketAddr>,
 }
 
 #[derive(Default, Clone)]
@@ -95,20 +135,20 @@ pub struct Progress {
     pub bytes: u64,
     pub total: u64,
     pub uploaded: u64,
-    pub rates: String,
+    pub rates: Option<Rates>,
     pub ready: bool,
     /// Every chosen file is complete, even if it is still being shared.
     pub finished: bool,
     pub review: Option<Arc<Review>>,
+    pub torrent: Option<Arc<Torrent>>,
 }
 
+/// Dropping the sender stops the transfer.
 pub enum Action {
     /// Accept the review, without these files. Existing files are resumed.
     Begin(HashSet<usize>),
-    Limit(Limits),
     Pause,
     Resume,
-    Stop,
 }
 
 pub struct Transfer {
@@ -141,23 +181,21 @@ async fn report(mut progress: watch::Receiver<Progress>, tell: impl FnOnce(News)
     }
 }
 
-pub fn start(
-    input: String,
-    folder: PathBuf,
-    seed: bool,
-    limits: Limits,
-    tell: impl FnOnce(News) + Send + 'static,
-) -> Transfer {
+pub fn start(engine: &Engine, job: Job, tell: impl FnOnce(News) + Send + 'static) -> Transfer {
     let (commands, rx) = mpsc::unbounded_channel();
     let (tx, progress) = watch::channel(Progress {
-        status: "Looking for torrent details…".into(),
+        // Nothing to look for or to review.
+        phase: match job.accepted {
+            Some(_) => Phase::Active,
+            None => Phase::Finding,
+        },
         ..Default::default()
     });
     tokio::spawn(report(progress.clone(), tell));
+    let engine = engine.clone();
     tokio::spawn(async move {
         let updates = tx.clone();
-        let work =
-            tokio::spawn(async move { run(input, folder, seed, limits, None, rx, &updates).await });
+        let work = tokio::spawn(async move { run(&engine, job, rx, &updates).await });
         // A crash in the engine must not leave the window waiting forever.
         let result = work.await.unwrap_or_else(|_| {
             Err(anyhow::anyhow!(
@@ -166,7 +204,7 @@ pub fn start(
         });
         tx.send_modify(|p| {
             p.ready = false;
-            p.rates.clear();
+            p.rates = None;
             (p.phase, p.status) = match result {
                 Err(e) => (Phase::Failed, explain(&format!("{e:#}"))),
                 Ok(true) => (Phase::Complete, "Download complete".into()),
@@ -184,12 +222,17 @@ pub fn start(
 #[cfg(test)]
 impl Transfer {
     /// A transfer that only shows this state.
-    pub fn fake(phase: Phase, finished: bool) -> Self {
+    pub fn fake(phase: Phase, finished: bool, id: u64) -> Self {
         Transfer {
             commands: mpsc::unbounded_channel().0,
             progress: watch::channel(Progress {
                 phase,
                 finished,
+                title: "Fake".into(),
+                torrent: Some(Arc::new(Torrent {
+                    hash: format!("{id:040x}"),
+                    bytes: b"torrent".to_vec(),
+                })),
                 ..Default::default()
             })
             .1,
@@ -222,7 +265,7 @@ fn used_space(meta: &std::fs::Metadata) -> u64 {
 }
 
 /// Check the files against the disk. Paths are relative to the download folder.
-fn review(base: &Path, files: &[Wanted]) -> Result<Review> {
+fn review(base: &Path, files: &[Wanted], most: Option<usize>) -> Result<Review> {
     let listed: Vec<_> = files.iter().map(|f| (f.path.clone(), f.len)).collect();
     let found = safety::check_disk(base, &listed)?;
     let mut r = Review {
@@ -230,9 +273,8 @@ fn review(base: &Path, files: &[Wanted]) -> Result<Review> {
         free: base
             .ancestors()
             .find(|p| p.is_dir())
-            .and_then(|p| fs4::available_space(p).ok()),
-        #[cfg(unix)]
-        most: Some(safety::most_open_files()),
+            .and_then(system::free_space),
+        most,
         ..Default::default()
     };
     for (Wanted { id, path, len }, meta) in files.iter().zip(found) {
@@ -263,14 +305,10 @@ struct Wanted {
 }
 
 /// Every file the torrent could create.
-fn wanted_files(found: &ListOnlyResponse, base: &Path) -> Result<Vec<Wanted>> {
-    let outside = || format!("{}it would save outside the folder.", safety::BLOCKED);
-    let root = found
+fn wanted_files(found: &ListOnlyResponse) -> Result<Vec<Wanted>> {
+    // The torrent's own folder, below the one that the user chose.
+    let root: Vec<_> = found
         .output_folder
-        .strip_prefix(base)
-        .ok()
-        .with_context(outside)?;
-    let root: Vec<_> = root
         .components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect();
@@ -294,62 +332,83 @@ fn wanted_files(found: &ListOnlyResponse, base: &Path) -> Result<Vec<Wanted>> {
     Ok(files.collect())
 }
 
-async fn open_session(folder: PathBuf, local_only: bool, limits: Limits) -> Result<Arc<Session>> {
-    let options = |ipv4_only| SessionOptions {
-        dht: (!local_only).then(|| DhtSessionConfig {
-            persistence: None,
-            ..Default::default()
-        }),
-        listen: Some(ListenerOptions {
-            ipv4_only,
-            ..Default::default()
-        }),
-        disable_local_service_discovery: true,
-        ratelimits: LimitsConfig {
-            upload_bps: limits.up,
-            download_bps: limits.down,
-        },
-        ipv4_only,
-        ..Default::default()
-    };
-    match Session::new_with_opts(folder.clone(), options(false)).await {
-        Ok(session) => Ok(session),
-        // Some systems have IPv6 turned off.
-        Err(_) => Ok(Session::new_with_opts(folder, options(true)).await?),
-    }
-}
-
 async fn run(
-    input: String,
-    folder: PathBuf,
-    seed: bool,
-    limits: Limits,
-    peer: Option<std::net::SocketAddr>,
+    engine: &Engine,
+    mut job: Job,
     mut rx: mpsc::UnboundedReceiver<Action>,
     tx: &watch::Sender<Progress>,
 ) -> Result<bool> {
-    let torrent = source::parse(input.trim())?;
-    let session = tokio::select! {
-        _ = rx.recv() => return Ok(false),
-        s = open_session(folder.clone(), peer.is_some(), limits) => s?,
-    };
-    let result = transfer(&session, &folder, torrent, seed, peer, &mut rx, tx).await;
-    session.stop().await;
-    result
+    let mut bytes = None;
+    let mut paused = false;
+    // Once around for each change of network.
+    loop {
+        let torrent = match &bytes {
+            Some(bytes) => AddTorrent::from_bytes(Vec::clone(bytes)),
+            None => source::parse(job.input.trim())?,
+        };
+        let mut network = engine.network();
+        let missing = match &*network.borrow() {
+            Network::Missing(Some(name)) => Some(format!("“{}”", safety::clean(name))),
+            Network::Missing(None) => Some("a VPN".into()),
+            _ => None,
+        };
+        tx.send_modify(|p| {
+            p.ready = false;
+            p.rates = None;
+            p.review = None;
+            p.status = match missing {
+                Some(name) => format!("Waiting for {name} to connect"),
+                None if p.phase == Phase::Finding => "Looking for torrent details…".into(),
+                None => "Starting".into(),
+            };
+            if p.phase == Phase::Review {
+                p.phase = Phase::Finding;
+            }
+        });
+        let stopped = async { while rx.recv().await.is_some() {} };
+        let lease = tokio::select! {
+            _ = stopped => return Ok(false),
+            lease = engine.lease() => lease?,
+        };
+        let mut added = None;
+        let changed = async {
+            while *network.borrow_and_update() == lease.network && network.changed().await.is_ok() {
+            }
+        };
+        let end = tokio::select! {
+            // Checked first: errors caused by the change do not count.
+            biased;
+            _ = changed => None,
+            end = transfer(engine, &lease, &mut job, torrent, &mut paused, &mut added, &mut rx, tx) => Some(end),
+        };
+        if let Some(id) = added {
+            let _ = lease.session.delete(id, false).await;
+        }
+        if let Some(end) = end {
+            return end;
+        }
+        if let Some(torrent) = &tx.borrow().torrent {
+            bytes = Some(torrent.bytes.clone());
+        }
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn transfer(
-    session: &Arc<Session>,
-    folder: &Path,
+    engine: &Engine,
+    lease: &Lease,
+    job: &mut Job,
     torrent: AddTorrent<'static>,
-    seed: bool,
-    peer: Option<std::net::SocketAddr>,
+    paused: &mut bool,
+    added: &mut Option<librqbit::api::TorrentIdOrHash>,
     rx: &mut mpsc::UnboundedReceiver<Action>,
     tx: &watch::Sender<Progress>,
 ) -> Result<bool> {
+    let session = &lease.session;
+    let folder = &*job.folder;
     let listing = AddTorrentOptions {
         list_only: true,
-        initial_peers: peer.map(|p| vec![p]),
+        initial_peers: job.peer.map(|p| vec![p]),
         ..Default::default()
     };
     let response = tokio::select! {
@@ -359,56 +418,82 @@ async fn transfer(
     let AddTorrentResponse::ListOnly(found) = response else {
         anyhow::bail!("Missing torrent details");
     };
-    let files = Arc::new(wanted_files(&found, folder)?);
+    let torrent = Arc::new(Torrent {
+        hash: found.info_hash.as_string(),
+        bytes: found.torrent_bytes.to_vec(),
+    });
+    let title = safety::clean(&found.info.name().unwrap_or_default());
+    let files = Arc::new(wanted_files(&found)?);
     let look = || {
         let (folder, files) = (folder.to_path_buf(), files.clone());
-        tokio::task::spawn_blocking(move || review(&folder, &files))
+        let most = engine.most_files();
+        tokio::task::spawn_blocking(move || review(&folder, &files, most))
     };
     let plan = Arc::new(look().await??);
-    tx.send_replace(Progress {
-        phase: Phase::Review,
-        title: safety::clean(&found.info.name().unwrap_or_default()),
-        status: "Ready to start".into(),
-        total: plan.choice(&HashSet::new()).bytes,
-        review: Some(plan.clone()),
-        ..Default::default()
-    });
-    let skipped = loop {
-        match rx.recv().await {
-            Some(Action::Begin(skipped)) => break skipped,
-            None | Some(Action::Stop) => return Ok(false),
-            _ => {}
+    let skipped = match &job.accepted {
+        Some(skipped) => skipped.clone(),
+        None => {
+            tx.send_replace(Progress {
+                phase: Phase::Review,
+                title: title.clone(),
+                status: "Ready to start".into(),
+                total: plan.choice(&HashSet::new()).bytes,
+                review: Some(plan.clone()),
+                torrent: Some(torrent.clone()),
+                ..Default::default()
+            });
+            let skipped = loop {
+                match rx.recv().await {
+                    Some(Action::Begin(skipped)) => break skipped,
+                    None => return Ok(false),
+                    _ => {}
+                }
+            };
+            // Time has passed since the review. Never touch a file it did not mention.
+            let known: HashSet<_> = plan
+                .files
+                .iter()
+                .filter(|f| f.exists)
+                .map(|f| f.id)
+                .collect();
+            ensure!(
+                look()
+                    .await??
+                    .files
+                    .iter()
+                    .all(|f| !f.exists || skipped.contains(&f.id) || known.contains(&f.id)),
+                "{}files appeared in the folder after the review. Review the torrent again.",
+                safety::BLOCKED
+            );
+            job.accepted = Some(skipped.clone());
+            skipped
         }
     };
     let choice = plan.choice(&skipped);
     ensure!(choice.files > 0, "no files were chosen");
-
-    // Time has passed since the review. Never touch a file it did not mention.
-    let known: HashSet<_> = plan
-        .files
-        .iter()
-        .filter(|f| f.exists)
-        .map(|f| f.id)
-        .collect();
     ensure!(
-        look()
-            .await??
-            .files
-            .iter()
-            .all(|f| !f.exists || skipped.contains(&f.id) || known.contains(&f.id)),
-        "{}files appeared in the folder after the review. Review the torrent again.",
-        safety::BLOCKED
+        plan.most.is_none_or(|most| choice.files <= most),
+        "too many files are open. Stop another transfer first"
     );
+    let _open = engine.open_files(choice.files);
     let mut peers = found.seen_peers;
-    peers.extend(peer);
+    peers.extend(job.peer);
     let chosen: HashSet<_> = files
         .iter()
         .map(|f| f.id)
         .filter(|id| !skipped.contains(id))
         .collect();
     let partial = chosen.len() < files.len();
+    let output = folder.join(&found.output_folder);
     let options = AddTorrentOptions {
+        paused: *paused,
         overwrite: choice.existing > 0,
+        output_folder: Some(
+            output
+                .to_str()
+                .context("the folder's name contains characters that cannot be used")?
+                .into(),
+        ),
         only_files: partial.then(|| chosen.iter().copied().collect()),
         storage_factory: partial.then(|| {
             Partial {
@@ -420,11 +505,13 @@ async fn transfer(
         initial_peers: Some(peers),
         ..Default::default()
     };
-    let handle = session
+    let response = session
         .add_torrent(AddTorrent::from_bytes(found.torrent_bytes), Some(options))
-        .await?
-        .into_handle()
-        .ok_or_else(|| anyhow::anyhow!("Missing torrent handle"))?;
+        .await?;
+    let AddTorrentResponse::Added(id, handle) = response else {
+        anyhow::bail!("this torrent is already in the list");
+    };
+    *added = Some(id.into());
     #[cfg(windows)]
     let mut unmarked = Some(
         files
@@ -439,7 +526,7 @@ async fn transfer(
         if let Some(error) = s.error {
             anyhow::bail!("{error}");
         }
-        let paused = matches!(s.state, State::Paused);
+        *paused = matches!(s.state, State::Paused);
         #[cfg(windows)]
         if !matches!(s.state, State::Initializing { .. }) {
             if let Some(files) = unmarked.take() {
@@ -449,7 +536,7 @@ async fn transfer(
         let status = match s.state {
             State::Initializing { .. } => "Checking files",
             State::Paused => "Paused",
-            State::Live if s.finished && seed => "Seeding",
+            State::Live if s.finished && job.seed => "Seeding",
             State::Live if s.finished => "Finishing",
             State::Live => "Downloading",
             State::Error => anyhow::bail!("Torrent engine error"),
@@ -461,44 +548,41 @@ async fn transfer(
         } else {
             (s.progress_bytes, s.total_bytes)
         };
-        let rates = s.live.as_ref().map(|l| {
-            let peers = l.snapshot.peer_stats.live;
-            let mut text = format!(
-                "Down {}    Up {}    {peers} {}",
-                l.download_speed,
-                l.upload_speed,
-                if peers == 1 { "peer" } else { "peers" }
-            );
-            if let (false, Some(left)) = (s.finished, &l.time_remaining) {
-                text += &format!("    {left} left");
-            }
-            text
+        let rates = s.live.as_ref().map(|l| Rates {
+            down: l.download_speed.to_string(),
+            up: l.upload_speed.to_string(),
+            speed: l.download_speed.mbps,
+            peers: l.snapshot.peer_stats.live,
+            left: (l.time_remaining.as_ref())
+                .filter(|_| !s.finished)
+                .map(|left| left.to_string()),
         });
         tx.send_replace(Progress {
-            phase: if paused { Phase::Paused } else { Phase::Active },
-            title: safety::clean(&handle.name().unwrap_or_default()),
+            phase: if *paused {
+                Phase::Paused
+            } else {
+                Phase::Active
+            },
+            title: title.clone(),
             status: status.into(),
             bytes,
             total,
             finished: s.finished,
             uploaded: s.uploaded_bytes,
-            rates: rates.unwrap_or_default(),
-            ready: paused || matches!(s.state, State::Live),
+            rates,
+            ready: *paused || matches!(s.state, State::Live),
             review: None,
+            torrent: Some(torrent.clone()),
         });
-        if s.finished && !seed {
+        if s.finished && !job.seed {
             return Ok(true);
         }
         tokio::select! {
             _ = ticks.tick() => {},
             cmd = rx.recv() => match cmd {
-                None | Some(Action::Stop) => return Ok(false),
-                Some(Action::Limit(limits)) => {
-                    session.ratelimits.set_download_bps(limits.down);
-                    session.ratelimits.set_upload_bps(limits.up);
-                }
-                Some(Action::Pause) if !paused => session.pause(&handle).await?,
-                Some(Action::Resume) if paused => session.unpause(&handle).await?,
+                None => return Ok(false),
+                Some(Action::Pause) if !*paused => session.pause(&handle).await?,
+                Some(Action::Resume) if *paused => session.unpause(&handle).await?,
                 _ => {},
             }
         }
@@ -508,7 +592,21 @@ async fn transfer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::{open_session, Limits};
+    use crate::network::Choice as Allow;
+    use librqbit::Session;
     use std::fs;
+    use std::num::NonZeroU32;
+
+    fn job(input: &str, folder: &Path, seed: bool, peer: std::net::SocketAddr) -> Job {
+        Job {
+            input: input.into(),
+            folder: folder.into(),
+            seed,
+            accepted: None,
+            peer: Some(peer),
+        }
+    }
 
     #[test]
     fn errors_are_one_readable_line() {
@@ -533,6 +631,7 @@ mod tests {
         let r = review(
             dir.path(),
             &[wanted(0, "a", 100_000), wanted(1, "sub/b.exe", 50_000)],
+            None,
         )
         .unwrap();
         // Programs come first.
@@ -553,7 +652,7 @@ mod tests {
         assert_eq!(choice(&[1]), expect(1, 100_000, 0, 1));
         assert_eq!(choice(&[0, 1]), Choice::default());
         assert!(r.free.is_some());
-        let missing = review(&dir.path().join("x/y"), &[wanted(0, "a", 10)]).unwrap();
+        let missing = review(&dir.path().join("x/y"), &[wanted(0, "a", 10)], None).unwrap();
         let all = missing.choice(&HashSet::new());
         assert_eq!((all.existing, all.needed), (0, 10));
         assert!(missing.free.is_some());
@@ -561,6 +660,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
     async fn loopback_transfer() -> Result<()> {
+        let engine = Engine::new(Limits::default(), Allow::Any, true);
         use librqbit::{create_torrent, spawn_utils::BlockingSpawner};
         let src = tempfile::tempdir()?;
         let dst = tempfile::tempdir()?;
@@ -570,12 +670,13 @@ mod tests {
         let meta = create_torrent(&file, Default::default(), &BlockingSpawner::new(1)).await?;
         let metapath = src.path().join("local file.torrent");
         fs::write(&metapath, meta.as_bytes()?)?;
-        let server = open_session(src.path().into(), true, Limits::default()).await?;
+        let server = open_session(&Network::Any, Limits::default(), true).await?;
         let h = server
             .add_torrent(
                 AddTorrent::from_bytes(meta.as_bytes()?),
                 Some(AddTorrentOptions {
                     overwrite: true,
+                    output_folder: Some(src.path().display().to_string()),
                     ..Default::default()
                 }),
             )
@@ -610,15 +711,7 @@ mod tests {
             };
             let (finished, _) = tokio::time::timeout(Duration::from_secs(20), async {
                 tokio::try_join!(
-                    run(
-                        input.clone(),
-                        dst.path().into(),
-                        false,
-                        Limits::default(),
-                        Some(addr),
-                        rx,
-                        &tx
-                    ),
+                    run(&engine, job(&input, dst.path(), false, addr), rx, &tx),
                     accept
                 )
             })
@@ -644,20 +737,12 @@ mod tests {
             updates.wait_for(|p| p.phase == Phase::Paused).await?;
             control.send(Action::Resume)?;
             updates.wait_for(|p| p.status == "Seeding").await?;
-            control.send(Action::Stop)?;
+            drop(control);
             Ok::<_, anyhow::Error>(())
         };
         let (finished, _) = tokio::time::timeout(Duration::from_secs(20), async {
             tokio::try_join!(
-                run(
-                    link,
-                    other.path().into(),
-                    true,
-                    Limits::default(),
-                    Some(addr),
-                    rx,
-                    &tx
-                ),
+                run(&engine, job(&link, other.path(), true, addr), rx, &tx),
                 commands
             )
         })
@@ -681,10 +766,10 @@ mod tests {
         let meta = create_torrent(folder, options, &BlockingSpawner::new(1)).await?;
         let file = folder.with_extension("torrent");
         fs::write(&file, meta.as_bytes()?)?;
-        let parent = folder.parent().unwrap();
-        let server = open_session(parent.into(), true, Limits::default()).await?;
+        let server = open_session(&Network::Any, Limits::default(), true).await?;
         let options = AddTorrentOptions {
             overwrite: true,
+            output_folder: Some(folder.display().to_string()),
             ..Default::default()
         };
         let handle = server
@@ -704,6 +789,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
     async fn files_that_were_not_chosen_are_never_touched() -> Result<()> {
+        let engine = Engine::new(Limits::default(), Allow::Any, true);
         let src = tempfile::tempdir()?;
         let folder = src.path().join("set");
         fs::create_dir_all(folder.join("deep"))?;
@@ -731,15 +817,7 @@ mod tests {
                 let (control, rx) = mpsc::unbounded_channel();
                 let (tx, mut updates) = watch::channel(Progress::default());
                 let seed = true;
-                let work = run(
-                    input.clone(),
-                    dst.path().into(),
-                    seed,
-                    Limits::default(),
-                    Some(addr),
-                    rx,
-                    &tx,
-                );
+                let work = run(&engine, job(&input, dst.path(), seed, addr), rx, &tx);
                 let commands = async {
                     let p = updates
                         .wait_for(|p| p.phase == Phase::Review)
@@ -764,7 +842,7 @@ mod tests {
                     updates.wait_for(|p| p.phase == Phase::Paused).await?;
                     control.send(Action::Resume)?;
                     updates.wait_for(|p| p.status == "Seeding").await?;
-                    control.send(Action::Stop)?;
+                    drop(control);
                     Ok::<_, anyhow::Error>(())
                 };
                 tokio::time::timeout(Duration::from_secs(20), async {
@@ -813,6 +891,7 @@ mod tests {
             down: NonZeroU32::new(100 * 1024),
             up: None,
         };
+        let engine = Engine::new(slow, Allow::Any, true);
         let (control, rx) = mpsc::unbounded_channel();
         let (tx, mut updates) = watch::channel(Progress::default());
         let commands = async {
@@ -823,13 +902,13 @@ mod tests {
             // One second's worth can arrive at once at the start.
             let bytes = updates.borrow().bytes;
             assert!(bytes > 0 && bytes < 600_000, "{bytes}");
-            control.send(Action::Limit(Limits::default()))?;
+            engine.set_limits(Limits::default());
             let lifted = Instant::now();
             updates.wait_for(|p| p.finished).await?;
             assert!(lifted.elapsed() < Duration::from_secs(5));
             Ok::<_, anyhow::Error>(())
         };
-        let work = run(input, dst.path().into(), false, slow, Some(addr), rx, &tx);
+        let work = run(&engine, job(&input, dst.path(), false, addr), rx, &tx);
         let (finished, _) = tokio::time::timeout(Duration::from_secs(25), async {
             tokio::try_join!(work, commands)
         })
@@ -873,3 +952,7 @@ mod tests {
         assert_eq!(told(&[(Active, false), (Stopped, false)]).await, None);
     }
 }
+
+#[cfg(test)]
+#[path = "transfer_v2_tests.rs"]
+mod v2_tests;

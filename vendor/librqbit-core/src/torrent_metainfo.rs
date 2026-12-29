@@ -5,10 +5,10 @@ use clone_to_owned::CloneToOwned;
 use encoding_rs::Encoding;
 use itertools::Either;
 use serde_derive::{Deserialize, Serialize};
-use std::{borrow::Cow, collections::HashSet, iter::once, path::PathBuf};
+use std::{borrow::Cow, collections::HashSet, iter::once, path::PathBuf, sync::Arc};
 use tracing::debug;
 
-use crate::{Error, hash_id::Id20, lengths::Lengths};
+use crate::{Error, hash_id::Id20, lengths::Lengths, v2::V2Info};
 
 pub type TorrentMetaV1Borrowed<'a> = TorrentMetaV1<ByteBuf<'a>>;
 pub type TorrentMetaV1Owned = TorrentMetaV1<ByteBufOwned>;
@@ -112,6 +112,10 @@ pub struct TorrentMetaV1Info<BufType> {
 
     #[serde(skip_serializing_if = "is_false", default)]
     pub private: bool,
+
+    /// Bear Torrent patch: set for a torrent that has no v1 data. "pieces" is empty then.
+    #[serde(skip)]
+    pub v2: Option<Arc<V2Info>>,
 }
 
 #[derive(Clone, Copy)]
@@ -307,10 +311,16 @@ impl<BufType: AsRef<[u8]>> TorrentMetaV1Info<BufType> {
     pub fn validate(self) -> crate::Result<ValidatedTorrentMetaV1Info<BufType>> {
         let lengths = Lengths::from_torrent(&self)?;
         // Bear Torrent patch: every piece needs a checksum.
-        if self.pieces.as_ref().len() as u64 != u64::from(lengths.total_pieces()) * 20 {
-            return Err(Error::BadTorrentPieceHashes);
-        }
-        let encoding = self.detect_encoding();
+        let encoding = match &self.v2 {
+            None if self.pieces.as_ref().len() as u64
+                != u64::from(lengths.total_pieces()) * 20 =>
+            {
+                return Err(Error::BadTorrentPieceHashes);
+            }
+            None => self.detect_encoding(),
+            Some(v2) if !v2.is_complete() => return Err(Error::V2MissingPieceLayers),
+            Some(_) => encoding_rs::UTF_8,
+        };
         let validated = ValidatedTorrentMetaV1Info {
             encoding,
             lengths,
@@ -496,6 +506,7 @@ where
             sha1: self.sha1.clone_to_owned(within_buffer),
             symlink_path: self.symlink_path.clone_to_owned(within_buffer),
             private: self.private,
+            v2: self.v2.clone(),
         }
     }
 }

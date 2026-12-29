@@ -10,6 +10,7 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
+use librqbit_dualstack_sockets::BindDevice;
 use url::{Host, Url};
 
 pub const MAX_TRACKERS: usize = 50;
@@ -92,15 +93,31 @@ async fn resolve(url: &Url) -> anyhow::Result<Vec<SocketAddr>> {
 
 /// Fetch an announce reply. `tracker` is `url` before our own query was added.
 /// Also returns whether the tracker is on the local network.
-pub async fn get(mut url: Url, tracker: &Url) -> anyhow::Result<(Vec<u8>, bool)> {
+/// Connects only through `device`, if there is one.
+pub async fn get(
+    mut url: Url,
+    tracker: &Url,
+    device: Option<&BindDevice>,
+) -> anyhow::Result<(Vec<u8>, bool)> {
     let mut checked = tracker.clone();
     for _ in 0..=MAX_REDIRECTS {
-        let addrs = resolve(&url).await?;
+        let mut addrs = resolve(&url).await?;
         let local = check(&checked, &addrs)?;
         let mut client = reqwest::Client::builder()
             .user_agent(concat!("rqbit/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .timeout(TIMEOUT);
+        if let Some(device) = device {
+            #[cfg(not(windows))]
+            {
+                client = client.interface(device.name());
+            }
+            if let Some(ip) = device.local_ip() {
+                addrs.retain(|a| a.is_ipv4() == ip.is_ipv4());
+                ensure!(!addrs.is_empty(), "tracker has no usable address");
+                client = client.local_address(ip);
+            }
+        }
         // Connect only to the addresses just checked. A second lookup could differ.
         if let Some(Host::Domain(name)) = url.host() {
             client = client.resolve_to_addrs(name, &addrs);
@@ -203,19 +220,19 @@ mod tests {
     async fn replies_and_redirects_are_limited() {
         use std::sync::atomic::Ordering::SeqCst;
         let (good, _) = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nde".to_vec()).await;
-        assert_eq!(get(good.clone(), &good).await.unwrap(), (b"de".to_vec(), true));
+        assert_eq!(get(good.clone(), &good, None).await.unwrap(), (b"de".to_vec(), true));
 
         let mut endless = b"HTTP/1.1 200 OK\r\n\r\n".to_vec();
         endless.resize(MAX_REPLY + 100, b'x');
         let (big, _) = serve(endless).await;
-        let error = get(big.clone(), &big).await.unwrap_err().to_string();
+        let error = get(big.clone(), &big, None).await.unwrap_err().to_string();
         assert!(error.contains("too large"), "{error}");
 
         // A tracker must not be able to bounce us to another local page.
         let (victim, hits) = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec()).await;
         let to = victim.join("/reboot").unwrap();
         let (bounce, _) = serve(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\n\r\n").into()).await;
-        let error = get(bounce.clone(), &bounce).await.unwrap_err().to_string();
+        let error = get(bounce.clone(), &bounce, None).await.unwrap_err().to_string();
         assert!(error.contains("local network"), "{error}");
         assert_eq!(hits.load(SeqCst), 0);
     }

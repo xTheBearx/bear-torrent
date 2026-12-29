@@ -1,0 +1,21 @@
+# Checks the libraries for known security problems every Monday. GitHub emails you
+# if one is found. It can also be started from the Actions tab.
+name: Security check
+
+on:
+  schedule:
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  libraries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 integration/check-dependencies.py

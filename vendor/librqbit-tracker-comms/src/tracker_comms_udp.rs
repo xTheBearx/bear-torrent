@@ -244,6 +244,7 @@ struct ClientLocked {
 
 struct ClientShared {
     sock: UdpSocket,
+    device: Option<BindDevice>,
     locked: RwLock<ClientLocked>,
 }
 
@@ -288,6 +289,7 @@ impl UdpTrackerClient {
         let client = Self {
             state: Arc::new(ClientShared {
                 sock,
+                device: bind_device.cloned(),
                 locked: RwLock::new(Default::default()),
             }),
         };
@@ -298,6 +300,11 @@ impl UdpTrackerClient {
         });
 
         Ok(client)
+    }
+
+    /// Bear Torrent patch: HTTP trackers must use the same device.
+    pub fn device(&self) -> Option<BindDevice> {
+        self.state.device.clone()
     }
 
     async fn run(self) -> anyhow::Result<()> {
