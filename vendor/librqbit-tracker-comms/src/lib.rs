@@ -1,3 +1,4 @@
+mod guard; // Bear Torrent patch
 mod tracker_comms;
 mod tracker_comms_http;
 mod tracker_comms_udp;

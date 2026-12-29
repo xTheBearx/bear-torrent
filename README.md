@@ -44,17 +44,30 @@ To test just the handoff, open [the local test page](integration/check.html) fro
 ## Transfer behavior
 
 - BitTorrent v1 and hybrid magnets with a v1 hash are supported. The app retains the hash and HTTP, HTTPS or UDP trackers. Other trackers, such as WebSocket ones, are skipped. Optional magnet parameters such as file selections and web seeds are discarded. The entire torrent is downloaded.
-- The default folder is Bear Torrent under Downloads. The app remembers the folder and seeding choice. Pick a dedicated folder for untrusted content. Local torrent metadata is limited to 16 MiB.
-- Pause and resume within the same window. Stop keeps partial files. To continue later, reopen the same source and select the same folder. The review screen reports files that are already there and offers **Resume download**, which checks them and overwrites any parts that do not match. Avoid running the same download twice in one folder.
+- The default folder is Bear Torrent under Downloads. The app remembers the folder, seeding choice and theme. The theme is dark until you change it under **Theme**. Pick a dedicated folder for untrusted content. Local torrent metadata is limited to 16 MiB.
+- Pause and resume within the same window. Stop keeps partial files. To continue later, reopen the same source and select the same folder. The review screen reports files that are already there. Tick the box to confirm that they are from an earlier download, then choose **Resume download**, which checks them and overwrites any parts that do not match. Avoid running the same download twice in one folder.
 - Peers and trackers can see your IP. Pieces can upload during download. Seeding after completion is opt-in. Closing the window ends the transfer. There is no background queue.
-- Only open sources you trust. Trackers can cause network requests. Downloaded files are never launched automatically.
+
+## Protection against harmful links and torrents
+
+A torrent is written by a stranger. Bear Torrent refuses or limits these before anything is saved:
+
+- **Links:** only a valid v1 hash and usable trackers are kept from a magnet. Torrent files on network paths are refused, because opening one can send your Windows login to its owner.
+- **Damaged torrents:** impossible sizes, missing checksums and oversized or deeply nested files are refused.
+- **File names:** names that leave the chosen folder, hide characters, reverse text, clash with each other, or start with a dot at the top level are refused. On Windows, so are device names, drive letters and hidden streams.
+- **Your files:** the app does not write through links, does not replace a file larger than the torrent's own, and asks before changing any file that is already there.
+- **Programs:** the review lists files that can run code first, and warns about ones disguised as something else, such as `photo.jpg.exe`. On Windows, downloads are marked as coming from the internet so that Windows can warn you. Nothing is launched automatically.
+- **Trackers:** at most 50 are used. Replies are limited to 2 MiB and requests to one a minute. Addresses on your own computer or network only receive a plain `/announce` request, including after a redirect or name lookup.
+
+The app cannot tell whether a program or document is safe, so scan files that you do not trust. Peers can still direct the app to connect to other addresses, including on your network, but only with a BitTorrent greeting. Your IP address is visible to peers and trackers. Use a VPN if that matters to you.
 
 ## Local checks
 
 ```sh
-cargo fmt --check
+cargo fmt --check -p bear-torrent
 cargo test --locked
+cargo test --locked -p librqbit-tracker-comms --lib
 bash integration/test-linux.sh
 ```
 
-The Rust tests generate a torrent, use a loopback seed with DHT disabled, compare the downloaded bytes for both inputs, repair a damaged file, and exercise pause, resume and stop while seeding. The Linux script needs gio and xdg-mime. It uses temporary settings and checks that a link reaches the handler as one argument, then checks that uninstalling cleans up.
+The Rust tests generate a torrent, use a loopback seed with DHT disabled, compare the downloaded bytes for both inputs, repair a damaged file, and exercise pause, resume and stop while seeding. They also try thousands of damaged links and a set of hostile file names. The tracker tests cover endless replies and redirects into the local network. The Linux script needs gio and xdg-mime. It uses temporary settings and checks that a link reaches the handler as one argument, then checks that uninstalling cleans up.

@@ -328,6 +328,7 @@ dependencies = [
  "fs4",
  "librqbit",
  "rfd",
+ "rlimit",
  "tempfile",
  "tokio",
  "url",
@@ -2303,8 +2304,6 @@ dependencies = [
 [[package]]
 name = "librqbit-core"
 version = "9.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af3d5c9eec46a17b87123cee6280126056590143dd1bda7743681297e27737eb"
 dependencies = [
  "anyhow",
  "bytes",

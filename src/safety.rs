@@ -1,0 +1,343 @@
+//! Checks on what a torrent wants to write. Everything in a torrent, including
+//! its file names, is chosen by whoever made it.
+
+use anyhow::{bail, ensure, Result};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+/// Starts every refusal, so the window can show it as one.
+pub const BLOCKED: &str = "Blocked for safety: ";
+const MAX_FILES: usize = 100_000;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Risk {
+    /// Runs code when opened.
+    Program,
+    /// A program named to look like something else, such as `photo.jpg.exe`.
+    Disguised,
+}
+
+/// Characters that hide or reorder text on screen.
+fn deceptive(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Text from peers, trackers or a torrent made safe to show on one line.
+pub fn clean(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = line.chars().filter(|c| !deceptive(*c)).take(300).collect();
+    if out.len() < line.len() && out.chars().count() == 300 {
+        out.push('…');
+    }
+    out
+}
+
+fn check_name(name: &str, windows: bool) -> Result<()> {
+    let shown = clean(name);
+    ensure!(
+        !name.is_empty() && name != "." && name != "..",
+        "{BLOCKED}a file in this torrent has no usable name."
+    );
+    ensure!(
+        !name.contains(['/', '\\']),
+        "{BLOCKED}the name “{shown}” contains a folder separator."
+    );
+    ensure!(
+        !name.chars().any(deceptive),
+        "{BLOCKED}the name “{shown}” contains hidden characters that disguise it."
+    );
+    ensure!(
+        name.len() <= 255,
+        "{BLOCKED}a file name in this torrent is too long."
+    );
+    if windows {
+        // Windows treats these as devices, other drives, hidden streams, special
+        // folders or a different file from the one named.
+        let stem = name.split('.').next().unwrap_or(name).trim_end();
+        let stem = stem.to_uppercase();
+        let numbered = |prefix| {
+            stem.strip_prefix(prefix).is_some_and(|n: &str| {
+                n.chars().count() == 1 && n.contains(|c: char| "123456789¹²³".contains(c))
+            })
+        };
+        let device = matches!(&*stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+            || numbered("COM")
+            || numbered("LPT");
+        ensure!(
+            !device
+                && !name.contains(['<', '>', ':', '"', '|', '?', '*'])
+                && !name.ends_with(['.', ' '])
+                && !name.contains(".{"),
+            "{BLOCKED}Windows cannot safely save a file named “{shown}”."
+        );
+    }
+    Ok(())
+}
+
+/// Check every path the torrent would create, given as its parts below the
+/// download folder.
+pub fn check_paths(paths: &[Vec<String>], windows: bool) -> Result<()> {
+    ensure!(
+        paths.len() <= MAX_FILES,
+        "{BLOCKED}this torrent has more than {MAX_FILES} files."
+    );
+    let key = |parts: &[String]| {
+        let path = parts.join("/");
+        // Windows would save A.txt and a.txt to the same file.
+        if windows {
+            path.to_lowercase()
+        } else {
+            path
+        }
+    };
+    let mut files = HashSet::new();
+    for parts in paths {
+        ensure!(!parts.is_empty(), "{BLOCKED}a file has no name.");
+        for part in parts {
+            check_name(part, windows)?;
+        }
+        // In a home folder these are settings, some of which run at login.
+        ensure!(
+            !parts[0].starts_with('.'),
+            "{BLOCKED}“{}” would be a hidden file or folder, which can change your settings.",
+            clean(&parts[0])
+        );
+        ensure!(
+            files.insert(key(parts)),
+            "{BLOCKED}two files in this torrent share the name “{}”.",
+            clean(&parts.join("/"))
+        );
+    }
+    for parts in paths {
+        for end in 1..parts.len() {
+            ensure!(
+                !files.contains(&key(&parts[..end])),
+                "{BLOCKED}“{}” is both a file and a folder.",
+                clean(&parts[..end].join("/"))
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The engine keeps every file open. Most Linux systems allow 1024 until asked
+/// for more. Refuse what still would not fit before any file is created.
+#[cfg(unix)]
+pub fn check_open_files(count: usize) -> Result<()> {
+    const SPARE: u64 = 256; // Peers, trackers and the window itself.
+    let limit = rlimit::increase_nofile_limit(MAX_FILES as u64 + SPARE).unwrap_or(1024);
+    let most = limit.saturating_sub(SPARE);
+    ensure!(
+        count as u64 <= most,
+        "This torrent has {count} files, but this system lets the app open only {most}."
+    );
+    Ok(())
+}
+
+/// Look at what is already on disk without following links. Returns the
+/// metadata of each file that exists.
+pub fn check_disk(base: &Path, files: &[(PathBuf, u64)]) -> Result<Vec<Option<std::fs::Metadata>>> {
+    let mut folders = HashSet::new();
+    let mut found = Vec::with_capacity(files.len());
+    for (path, len) in files {
+        let shown = clean(&path.display().to_string());
+        for parent in path.ancestors().skip(1) {
+            if parent.as_os_str().is_empty() || !folders.insert(parent.to_path_buf()) {
+                continue;
+            }
+            if let Ok(meta) = base.join(parent).symlink_metadata() {
+                ensure!(
+                    meta.is_dir(),
+                    "{BLOCKED}“{}” in the download folder is a link or a file, not a folder.",
+                    clean(&parent.display().to_string())
+                );
+            }
+        }
+        match base.join(path).symlink_metadata() {
+            Ok(meta) => {
+                // Writing through a link would change a file somewhere else.
+                ensure!(
+                    meta.is_file(),
+                    "{BLOCKED}“{shown}” already exists and is not a normal file."
+                );
+                // An unfinished download is never larger than the real file.
+                ensure!(
+                    meta.len() <= *len,
+                    "{BLOCKED}“{shown}” already exists and is a different, larger file. \
+                     Move it or choose another folder."
+                );
+                found.push(Some(meta));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => found.push(None),
+            Err(e) => bail!("Cannot check “{shown}”: {e}"),
+        }
+    }
+    Ok(found)
+}
+
+pub fn risk(name: &str) -> Option<Risk> {
+    #[rustfmt::skip]
+    const PROGRAMS: &[&str] = &[
+        // Windows
+        "exe", "com", "scr", "pif", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse",
+        "wsf", "wsh", "hta", "msi", "msp", "msix", "appx", "appinstaller", "cpl", "dll", "sys",
+        "reg", "lnk", "url", "inf", "scf", "chm", "jar", "gadget", "application", "library-ms",
+        "search-ms", "settingcontent-ms", "msc", "xll", "one", "diagcab", "rdp",
+        // Documents with macros
+        "docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam", "ppsm",
+        // Linux and macOS
+        "sh", "bash", "run", "desktop", "appimage", "deb", "rpm", "flatpakref", "snap", "py",
+        "pl", "command", "app", "dmg", "pkg", "apk",
+    ];
+    #[rustfmt::skip]
+    const HARMLESS: &[&str] = &[
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "mkv", "avi", "mov", "webm", "wmv",
+        "mp3", "flac", "ogg", "wav", "m4a", "pdf", "epub", "txt", "nfo", "srt", "doc", "docx",
+        "xls", "xlsx", "ppt", "pptx", "zip", "rar", "7z", "iso", "html",
+    ];
+    let name = name.trim_end_matches(['.', ' ']).to_lowercase();
+    if name == "desktop.ini" {
+        return Some(Risk::Program);
+    }
+    let (stem, last) = name.rsplit_once('.')?;
+    if !PROGRAMS.contains(&last) {
+        return None;
+    }
+    let inner = stem.trim_end().rsplit_once('.').map(|(_, e)| e.trim());
+    let disguised = inner.is_some_and(|e| HARMLESS.contains(&e)) || stem.contains("    ");
+    Some(if disguised {
+        Risk::Disguised
+    } else {
+        Risk::Program
+    })
+}
+
+/// Tell Windows that files came from the internet, as browsers do, so that it
+/// warns before running one. Disks that cannot store the mark are left alone.
+#[cfg(windows)]
+pub fn mark_from_internet(files: &[PathBuf]) {
+    for file in files {
+        let mut stream = file.clone().into_os_string();
+        stream.push(":Zone.Identifier");
+        let _ = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+}
+
+#[cfg(all(test, windows))]
+pub fn is_marked(file: &Path) -> bool {
+    let mut stream = file.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    std::fs::read_to_string(stream).is_ok_and(|s| s.contains("ZoneId=3"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn paths(list: &[&str]) -> Vec<Vec<String>> {
+        list.iter()
+            .map(|p| p.split('/').map(String::from).collect())
+            .collect()
+    }
+
+    #[test]
+    fn ordinary_names_are_accepted() {
+        let good = paths(&[
+            "Show/S01E01 [1080p] (2020).mkv",
+            "Show/.nfo/été 日本語 👩‍👩‍👧.txt",
+            "Show/a…b & c's, 100%.txt",
+            "Show/console.log",
+            "Show/com10.txt",
+        ]);
+        check_paths(&good, true).unwrap();
+        check_paths(&good, false).unwrap();
+        // Fine on Linux, but not on Windows.
+        check_paths(&paths(&["Who? What: A Story", "a.txt", "A.txt"]), false).unwrap();
+    }
+
+    #[test]
+    fn dangerous_names_are_blocked() {
+        let long = "x".repeat(256);
+        for bad in [
+            "..",
+            ".",
+            "",
+            "a/../b",
+            "a//b",
+            ".bashrc",
+            ".config/autostart/x.desktop",
+            "photo\u{202e}gpj.exe",
+            "a\nb",
+            "a\0b",
+            "a\\b",
+            &long,
+        ] {
+            let error = check_paths(&paths(&[bad]), false).unwrap_err().to_string();
+            assert!(error.starts_with(BLOCKED), "{error}");
+            assert!(!error.chars().any(deceptive));
+        }
+        for bad in [
+            "C:evil.exe",
+            "a.txt:hidden",
+            "CON",
+            "nul.txt",
+            "Aux .log",
+            "com1",
+            "LPT².x",
+            "a.",
+            "a ",
+            "a?",
+            "x.{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+        ] {
+            assert!(check_paths(&paths(&["ok", bad]), true).is_err(), "{bad}");
+        }
+        assert!(check_paths(&paths(&["r/A", "r/a"]), true).is_err());
+        assert!(check_paths(&paths(&["r/a/b", "r/a"]), false).is_err());
+        assert!(check_paths(&vec![vec!["a".into()]; MAX_FILES + 1], false).is_err());
+    }
+
+    #[test]
+    fn existing_files_are_protected() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        fs::write(at("part"), [0; 10]).unwrap();
+        fs::create_dir(at("folder")).unwrap();
+        let check = |p: &str, len| check_disk(dir.path(), &[(p.into(), len)]);
+        assert!(check("part", 10).unwrap()[0].is_some());
+        assert!(check("new/file", 10).unwrap()[0].is_none());
+        assert!(check("part", 9).is_err(), "larger than the torrent's file");
+        assert!(check("folder", 10).is_err());
+        assert!(check("part/x", 10).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(at("part"), at("link")).unwrap();
+            symlink("/etc", at("away")).unwrap();
+            symlink("/nowhere", at("dangling")).unwrap();
+            for bad in ["link", "away/x", "away/sub/x", "dangling"] {
+                assert!(check(bad, 100).is_err(), "{bad}");
+            }
+        }
+    }
+
+    #[test]
+    fn programs_are_recognised() {
+        assert_eq!(risk("Setup.EXE"), Some(Risk::Program));
+        assert_eq!(risk("run.sh"), Some(Risk::Program));
+        assert_eq!(risk("movie.mp4.exe"), Some(Risk::Disguised));
+        assert_eq!(risk("movie.mp4 .scr"), Some(Risk::Disguised));
+        assert_eq!(risk("movie                    .exe"), Some(Risk::Disguised));
+        for fine in ["movie.mp4", "linux.iso", "README", "exe", "v1.2.tar.gz"] {
+            assert_eq!(risk(fine), None, "{fine}");
+        }
+    }
+
+    #[test]
+    fn shown_text_is_one_safe_line() {
+        assert_eq!(clean("a\n\n b\u{202e}c"), "a bc");
+        assert_eq!(clean(&"x".repeat(5000)).chars().count(), 301);
+    }
+}

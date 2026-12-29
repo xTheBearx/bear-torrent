@@ -1,18 +1,18 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod safety;
 mod source;
+mod theme;
 mod transfer;
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
+use safety::Risk;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use theme::{banner, bar, bold, card, colors, heading, pill, primary, progress, step, Tone};
 use transfer::{Action, Phase, Progress, Review, Transfer};
-
-const MINT: Color32 = Color32::from_rgb(98, 226, 187);
-const RED: Color32 = Color32::from_rgb(255, 128, 122);
-const AMBER: Color32 = Color32::from_rgb(245, 196, 105);
 
 struct Client {
     source: String,
@@ -20,6 +20,9 @@ struct Client {
     seed: bool,
     active: Option<Transfer>,
     focus_source: bool,
+    /// The user agreed to replace files that are already there.
+    overwrite: bool,
+    theme: egui::ThemePreference,
 }
 
 fn size(bytes: u64) -> String {
@@ -51,66 +54,162 @@ fn open_folder(folder: &Path) {
     }
 }
 
-fn primary(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).strong().color(Color32::BLACK)).fill(MINT)
+fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
 /// One line that shortens to fit and shows the full path on hover.
 fn path_label(ui: &mut egui::Ui, path: &Path) {
     let text = path.display().to_string();
-    ui.add(egui::Label::new(&text).truncate())
+    let shown = RichText::new(&text).monospace().color(colors(ui).file);
+    ui.add(egui::Label::new(shown).truncate())
         .on_hover_text(text);
 }
 
-/// The review screen. Returns true when the user accepts it.
-fn review_panel(ui: &mut egui::Ui, plan: &Review) -> bool {
-    let count = plan.files.len();
-    let noun = if count == 1 { "file" } else { "files" };
-    ui.label(format!("{count} {noun}     •     {}", size(plan.total)));
-    let row = ui.text_style_height(&egui::TextStyle::Body);
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 4.;
-        egui::ScrollArea::vertical()
-            .id_salt("files")
-            .max_height(90.)
-            .show_rows(ui, row, count, |ui, rows| {
-                for (name, len) in &plan.files[rows] {
-                    ui.add(egui::Label::new(format!("{}   {name}", size(*len))).truncate());
+/// Shorten in the middle, so that the ending that says what a file is stays in view.
+fn shorten(text: &str, max: usize) -> String {
+    let len = text.chars().count();
+    if len <= max {
+        return text.into();
+    }
+    let end = (max / 2).min(24);
+    let start: String = text.chars().take(max.saturating_sub(end + 1)).collect();
+    let rest: String = text.chars().skip(len - end).collect();
+    format!("{start}…{rest}")
+}
+
+fn file_table(ui: &mut egui::Ui, plan: &Review) {
+    let p = colors(ui);
+    egui::Frame::new()
+        .fill(p.panel)
+        .stroke(egui::Stroke::new(1., p.border))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
+            let width = ui.available_width();
+            let mono = egui::TextStyle::Monospace.resolve(ui.style());
+            let letter = ui
+                .painter()
+                .layout_no_wrap("0".into(), mono, p.text)
+                .size()
+                .x;
+            let fits = ((width - 234.) / letter).max(20.) as usize;
+            let row = |ui: &mut egui::Ui, height, cells: [RichText; 3], full: &str| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                let inner = rect.shrink2(egui::vec2(8., 0.));
+                let (size, note) = (inner.right() - 210., inner.right() - 126.);
+                let ends = [size - 8., note - 8., inner.right()];
+                let starts = [inner.left(), size, note];
+                for ((cell, x0), x1) in cells.into_iter().zip(starts).zip(ends) {
+                    let area = egui::Rect::from_x_y_ranges(x0..=x1, rect.y_range());
+                    let layout = egui::Layout::left_to_right(egui::Align::Center);
+                    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
+                    let label = ui.add(egui::Label::new(cell).truncate());
+                    if x0 == starts[0] && !full.is_empty() {
+                        label.on_hover_text(full);
+                    }
                 }
-            });
+                rect
+            };
+            let head = |t: &str| {
+                RichText::new(t)
+                    .size(11.)
+                    .extra_letter_spacing(1.)
+                    .color(p.muted)
+            };
+            let top = row(ui, 24., [head("File"), head("Size"), head("Note")], "");
+            ui.painter()
+                .hline(top.x_range(), top.bottom(), egui::Stroke::new(1., p.border));
+            egui::ScrollArea::vertical()
+                .id_salt("files")
+                .auto_shrink([false, true])
+                .max_height((ui.available_height() - 2.).max(66.))
+                .show_rows(ui, 22., plan.files.len(), |ui, rows| {
+                    for file in &plan.files[rows] {
+                        let (note, color) = match (file.risk, file.exists) {
+                            (Some(Risk::Disguised), _) => ("Disguised program", p.fail),
+                            (Some(Risk::Program), _) => ("Program", p.warn),
+                            (None, true) => ("Already here", p.muted),
+                            (None, false) => ("", p.muted),
+                        };
+                        let cells = [
+                            RichText::new(shorten(&file.name, fits))
+                                .monospace()
+                                .color(p.file),
+                            RichText::new(size(file.len)),
+                            RichText::new(note).color(color),
+                        ];
+                        row(ui, 22., cells, &file.name);
+                    }
+                });
+        });
+}
+
+fn review_panel(ui: &mut egui::Ui, plan: &Review, folder: &Path, overwrite: &mut bool) {
+    let mut facts = format!("{} · {}", count(plan.files.len(), "file"), size(plan.total));
+    if let Some(free) = plan.free {
+        facts += &format!(" · {} free on this disk", size(free));
+    }
+    ui.weak(facts);
+    ui.horizontal(|ui| {
+        ui.label("Save to");
+        path_label(ui, folder);
     });
-    match plan.free {
-        Some(free) if free < plan.needed => {
-            ui.colored_label(
-                AMBER,
-                format!(
-                    "Not enough disk space: {} needed, {} free.",
-                    size(plan.needed),
-                    size(free)
-                ),
-            );
-        }
-        Some(free) => {
-            ui.weak(format!("{} free on this disk", size(free)));
-        }
-        None => {}
+    let risky = |risk| plan.files.iter().filter(|f| f.risk == Some(risk)).count();
+    match (risky(Risk::Disguised), risky(Risk::Program)) {
+        (0, 0) => {}
+        (0, n) => banner(
+            ui,
+            Tone::Warning,
+            &format!(
+                "{} can run code when opened. Open programs only if you trust the source.",
+                count(n, "file")
+            ),
+            |_| {},
+        ),
+        (n, _) => banner(
+            ui,
+            Tone::Danger,
+            &format!(
+                "{} pretending to be another kind of file. This is a common way to spread \
+                 malware.",
+                if n == 1 {
+                    "1 program is".into()
+                } else {
+                    format!("{n} programs are")
+                }
+            ),
+            |_| {},
+        ),
+    }
+    if let Some(free) = plan.free.filter(|free| *free < plan.needed) {
+        let text = format!(
+            "Not enough disk space: {} needed, {} free.",
+            size(plan.needed),
+            size(free)
+        );
+        banner(ui, Tone::Warning, &text, |_| {});
     }
     if plan.existing > 0 {
-        ui.colored_label(
-            AMBER,
-            format!(
-                "Already here: {} of {count} {noun}. Resuming checks existing files and \
-                 overwrites any parts that do not match this torrent.",
-                plan.existing
-            ),
+        let text = format!(
+            "{} already in this folder. Parts that do not match this torrent will be replaced.",
+            count(plan.existing, "file")
         );
+        banner(ui, Tone::Warning, &text, |ui| {
+            ui.checkbox(
+                overwrite,
+                "These are from an earlier download of this torrent",
+            );
+        });
     }
-    let text = if plan.existing > 0 {
-        "Resume download"
-    } else {
-        "Start download"
-    };
-    ui.add(primary(text)).clicked()
+    file_table(ui, plan);
+}
+
+/// Buttons for the current step, and what they mean.
+#[derive(Default)]
+struct Buttons {
+    back: bool,
+    again: bool,
 }
 
 impl Client {
@@ -122,110 +221,247 @@ impl Client {
         ));
     }
 
-    fn panel(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing = egui::vec2(10., 10.);
-        ui.spacing_mut().button_padding = egui::vec2(14., 7.);
-        ui.label(RichText::new("Bear Torrent").strong().size(26.));
-        ui.separator();
-        match self.active.as_ref().map(|t| t.progress.borrow().clone()) {
-            Some(p) => self.transfer_panel(ui, p),
-            None => self.form(ui),
-        }
-    }
-
-    fn transfer_panel(&mut self, ui: &mut egui::Ui, p: Progress) {
-        let Some(task) = &self.active else { return };
-        let send = |action| {
-            let _ = task.commands.send(action);
+    fn window(&mut self, ui: &mut egui::Ui) {
+        let p = colors(ui);
+        let progress = self.active.as_ref().map(|t| t.progress.borrow().clone());
+        let current = match progress.as_ref().map(|p| p.phase) {
+            None => 0,
+            Some(Phase::Finding | Phase::Review) => 1,
+            // Refused before there was anything to download.
+            Some(Phase::Failed) if progress.as_ref().is_some_and(|p| p.total == 0) => 1,
+            Some(_) => 2,
         };
-        let (mut back, mut again) = (false, false);
-        if !p.title.is_empty() {
-            ui.heading(&p.title);
-        }
-        let color = if p.phase == Phase::Failed { RED } else { MINT };
-        ui.colored_label(color, &p.status);
-        match p.phase {
-            Phase::Finding => {
-                let waited = task.started.elapsed().as_secs();
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(format!("{waited} s"));
-                });
-                if waited >= 30 {
-                    ui.colored_label(
-                        AMBER,
-                        "No peer has sent the details yet. This torrent may have no active \
-                         peers. You can keep waiting or cancel.",
-                    );
-                }
-                back = ui.button("Cancel").clicked();
-            }
-            Phase::Review => {
-                path_label(ui, &self.folder);
-                if let Some(plan) = &p.review {
-                    if review_panel(ui, plan) {
-                        send(Action::Begin);
+        egui::Panel::top("steps")
+            .exact_size(40.)
+            .frame(bar(ui).inner_margin(egui::Margin {
+                right: 12,
+                ..egui::Margin::ZERO
+            }))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    for (i, name) in ["Add", "Review", "Download"].into_iter().enumerate() {
+                        step(ui, name, i == current);
                     }
-                }
-                back = ui.button("Back").clicked();
-            }
-            _ => {
-                if p.total > 0 {
-                    ui.add(
-                        egui::ProgressBar::new(p.bytes as f32 / p.total as f32)
-                            .fill(MINT.gamma_multiply(0.5))
-                            .show_percentage(),
-                    );
-                    ui.label(format!(
-                        "{} of {}     •     Uploaded {}",
-                        size(p.bytes),
-                        size(p.total),
-                        size(p.uploaded)
-                    ));
-                }
-                if !p.rates.is_empty() {
-                    ui.label(&p.rates);
-                }
-                path_label(ui, &self.folder);
-                ui.horizontal(|ui| {
-                    if p.phase.ended() {
-                        match p.phase {
-                            Phase::Stopped => again = ui.add(primary("Resume")).clicked(),
-                            Phase::Failed => again = ui.add(primary("Try again")).clicked(),
-                            _ => {}
-                        }
-                        if self.folder.is_dir() && ui.button("Open folder").clicked() {
-                            open_folder(&self.folder);
-                        }
-                        back = ui.button("Back to downloads").clicked();
+                    let right = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.with_layout(right, |ui| self.theme_menu(ui));
+                });
+            });
+        egui::Panel::bottom("status")
+            .exact_size(32.)
+            .frame(bar(ui))
+            .show(ui, |ui| {
+                let right = egui::Layout::right_to_left(egui::Align::Center);
+                ui.with_layout(right, |ui| {
+                    match progress.as_ref().map(|p| p.phase) {
+                        Some(Phase::Complete) => pill(ui, "✓ complete", p.pass),
+                        Some(Phase::Failed) => pill(ui, "✗ failed", p.fail),
+                        _ => {}
+                    }
+                    let rates = progress.as_ref().map(|p| &*p.rates).unwrap_or_default();
+                    let text = if rates.is_empty() {
+                        "Peers can see your IP address. Pieces may upload while downloading."
                     } else {
-                        let paused = p.phase == Phase::Paused;
-                        let text = if paused { "Resume" } else { "Pause" };
-                        if ui.add_enabled(p.ready, egui::Button::new(text)).clicked() {
-                            send(if paused {
-                                Action::Resume
-                            } else {
-                                Action::Pause
-                            });
-                        }
-                        if ui.button("Stop and keep files").clicked() {
-                            send(Action::Stop);
-                        }
+                        rates
+                    };
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(text).size(12.)).truncate());
+                    });
+                });
+            });
+        let mut buttons = Buttons::default();
+        let mut submit = false;
+        egui::Panel::bottom("actions")
+            .exact_size(46.)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.window)
+                    .inner_margin(egui::Margin::symmetric(12, 0)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| match &progress {
+                    Some(p) => buttons = self.transfer_buttons(ui, p),
+                    None => {
+                        let ready = !self.source.trim().is_empty();
+                        let button = primary(ui, "Review torrent");
+                        submit = ui.add_enabled(ready, button).clicked();
                     }
                 });
+            });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(p.window).inner_margin(12))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| match &progress {
+                        Some(p) => self.transfer_panel(ui, p),
+                        None => submit |= self.form(ui),
+                    });
+            });
+        if let Some(p) = &progress {
+            if !p.phase.ended() {
+                ui.ctx().request_repaint_after(Duration::from_millis(300));
+            }
+            if p.status.starts_with(safety::BLOCKED) {
+                self.overwrite = false;
             }
         }
-        if !p.phase.ended() {
-            ui.ctx().request_repaint_after(Duration::from_millis(300));
-        }
-        if back {
+        if buttons.back {
             self.active = None;
-        } else if again {
+        } else if buttons.again {
+            self.begin();
+        } else if submit && !self.source.trim().is_empty() {
+            self.overwrite = false;
             self.begin();
         }
     }
 
-    fn form(&mut self, ui: &mut egui::Ui) {
+    fn theme_menu(&mut self, ui: &mut egui::Ui) {
+        use egui::ThemePreference::{Dark, Light, System};
+        ui.menu_button("Theme ▼", |ui| {
+            for (choice, name) in [(System, "Same as system"), (Light, "Light"), (Dark, "Dark")] {
+                if ui.radio_value(&mut self.theme, choice, name).clicked() {
+                    ui.ctx().set_theme(choice);
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    fn transfer_buttons(&mut self, ui: &mut egui::Ui, p: &Progress) -> Buttons {
+        let mut out = Buttons::default();
+        let Some(task) = &self.active else { return out };
+        let send = |action| {
+            let _ = task.commands.send(action);
+        };
+        match p.phase {
+            Phase::Finding => out.back = ui.button("Cancel").clicked(),
+            Phase::Review => {
+                let existing = p.review.as_ref().is_some_and(|r| r.existing > 0);
+                let text = if existing {
+                    "Resume download"
+                } else {
+                    "Start download"
+                };
+                let button = primary(ui, text);
+                if ui
+                    .add_enabled(!existing || self.overwrite, button)
+                    .clicked()
+                {
+                    send(Action::Begin);
+                    // Files from here on are this torrent's own.
+                    self.overwrite = true;
+                }
+                out.back = ui.button("Back").clicked();
+            }
+            Phase::Active | Phase::Paused => {
+                let paused = p.phase == Phase::Paused;
+                let text = if paused { "Resume" } else { "Pause" };
+                if ui.add_enabled(p.ready, egui::Button::new(text)).clicked() {
+                    send(if paused {
+                        Action::Resume
+                    } else {
+                        Action::Pause
+                    });
+                }
+                if ui.button("Stop and keep files").clicked() {
+                    send(Action::Stop);
+                }
+            }
+            Phase::Complete | Phase::Stopped | Phase::Failed => {
+                match p.phase {
+                    Phase::Stopped => out.again = ui.add(primary(ui, "Resume")).clicked(),
+                    Phase::Failed => out.again = ui.add(primary(ui, "Try again")).clicked(),
+                    _ => {}
+                }
+                if self.folder.is_dir() && ui.button("Open folder").clicked() {
+                    open_folder(&self.folder);
+                }
+                out.back = ui.button("Back to downloads").clicked();
+            }
+        }
+        out
+    }
+
+    fn transfer_panel(&mut self, ui: &mut egui::Ui, p: &Progress) {
+        let Some(task) = &self.active else { return };
+        if !p.title.is_empty() {
+            ui.add(egui::Label::new(RichText::new(&p.title).heading()).truncate())
+                .on_hover_text(&p.title);
+        }
+        if p.phase == Phase::Failed {
+            banner(ui, Tone::Danger, &p.status, |_| {});
+        }
+        match p.phase {
+            Phase::Finding => {
+                let waited = task.started.elapsed().as_secs();
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(&p.status);
+                        ui.weak(format!("{waited} s"));
+                    });
+                });
+                if waited >= 30 {
+                    banner(
+                        ui,
+                        Tone::Warning,
+                        "No peer has sent the details yet. This torrent may have no active \
+                         peers. You can keep waiting or cancel.",
+                        |_| {},
+                    );
+                }
+            }
+            Phase::Review => {
+                if let Some(plan) = &p.review {
+                    review_panel(ui, plan, &self.folder, &mut self.overwrite);
+                }
+            }
+            Phase::Failed if p.total == 0 => {}
+            _ => card(ui, |ui| {
+                let c = colors(ui);
+                let color = match p.phase {
+                    Phase::Failed => c.fail,
+                    Phase::Complete => c.pass,
+                    Phase::Paused | Phase::Stopped => c.muted,
+                    _ => c.accent,
+                };
+                let part = p.bytes as f32 / p.total.max(1) as f32;
+                if p.phase != Phase::Failed {
+                    ui.horizontal(|ui| {
+                        ui.label(bold(&p.status, 13.).color(color));
+                        if p.total > 0 {
+                            // Never show 100% early.
+                            ui.weak(format!("{:.0}%", (part * 100.).floor()));
+                        }
+                    });
+                }
+                if p.total > 0 {
+                    progress(ui, part, color);
+                }
+                egui::Grid::new("facts")
+                    .num_columns(2)
+                    .spacing([16., 4.])
+                    .show(ui, |ui| {
+                        if p.total > 0 {
+                            ui.weak("Downloaded");
+                            ui.label(format!("{} of {}", size(p.bytes), size(p.total)));
+                            ui.end_row();
+                            ui.weak("Uploaded");
+                            ui.label(size(p.uploaded));
+                            ui.end_row();
+                        }
+                        ui.weak("Saved to");
+                        path_label(ui, &self.folder);
+                        ui.end_row();
+                    });
+            }),
+        }
+    }
+
+    /// The first step. Returns true when Enter submits it.
+    fn form(&mut self, ui: &mut egui::Ui) -> bool {
         if let Some(path) = ui
             .ctx()
             .input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
@@ -233,19 +469,34 @@ impl Client {
             self.source = path.display().to_string();
         }
         let mut submit = false;
-        ui.label("Magnet link or local .torrent file");
-        ui.horizontal(|ui| {
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.source)
-                    .hint_text("Paste a link or drop a file")
-                    .margin(egui::vec2(8., 7.))
-                    .desired_width((ui.available_width() - 125.).max(90.)),
-            );
-            if std::mem::take(&mut self.focus_source) {
-                edit.request_focus();
-            }
-            submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ui.button("Browse…").clicked() {
+        // The button goes first from the right so that the field fills the rest.
+        let row = |ui: &mut egui::Ui, text: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+            let size = egui::vec2(ui.available_width(), 28.);
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            ui.allocate_ui_with_layout(size, right, |ui| {
+                let button = egui::Button::new(text).min_size(egui::vec2(82., 26.));
+                let clicked = ui.add(button).clicked();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), add);
+                clicked
+            })
+            .inner
+        };
+        heading(ui, "Torrent");
+        card(ui, |ui| {
+            let browse = row(ui, "Browse…", &mut |ui| {
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.source)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text("Magnet link or .torrent file")
+                        .margin(egui::vec2(6., 5.))
+                        .desired_width(f32::INFINITY),
+                );
+                if std::mem::take(&mut self.focus_source) {
+                    edit.request_focus();
+                }
+                submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            });
+            if browse {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("Torrent", &["torrent"])
                     .pick_file()
@@ -253,37 +504,25 @@ impl Client {
                     self.source = path.display().to_string();
                 }
             }
+            ui.weak("Paste a link, or drop a .torrent file onto this window.");
         });
-        ui.label("Save to");
-        ui.horizontal(|ui| {
-            if ui.button("Change…").clicked() {
+        ui.add_space(4.);
+        heading(ui, "Save to");
+        card(ui, |ui| {
+            if row(ui, "Change…", &mut |ui| path_label(ui, &self.folder)) {
                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                     self.folder = path;
                 }
             }
-            path_label(ui, &self.folder);
+            ui.checkbox(&mut self.seed, "Keep seeding after completion");
         });
-        ui.checkbox(&mut self.seed, "Keep seeding after completion");
-        ui.weak("Peers can see your IP address. Pieces may upload while downloading.");
-        let ready = !self.source.trim().is_empty();
-        let clicked = ui.add_enabled(ready, primary("Review torrent")).clicked();
-        if ready && (clicked || submit) {
-            self.begin();
-        }
+        submit
     }
 }
 
 impl eframe::App for Client {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(21, 27, 36))
-                    .inner_margin(24),
-            )
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.panel(ui));
-            });
+        self.window(ui);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -291,6 +530,12 @@ impl eframe::App for Client {
             storage.set_string("folder", folder.into());
         }
         storage.set_string("seed", self.seed.to_string());
+        let theme = match self.theme {
+            egui::ThemePreference::System => "system",
+            egui::ThemePreference::Light => "light",
+            egui::ThemePreference::Dark => "dark",
+        };
+        storage.set_string("theme", theme.into());
     }
 
     fn persist_egui_memory(&self) -> bool {
@@ -307,8 +552,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("bear-torrent")
             .with_icon(icon)
-            .with_inner_size([600., 460.])
-            .with_min_inner_size([420., 360.]),
+            .with_inner_size([640., 480.])
+            .with_min_inner_size([460., 380.]),
         persist_window: false,
         ..Default::default()
     };
@@ -316,14 +561,19 @@ fn main() -> eframe::Result {
         "Bear Torrent",
         options,
         Box::new(|cc| {
-            // The colors are designed for dark, whatever the system prefers.
-            cc.egui_ctx.set_theme(egui::Theme::Dark);
             let source = std::env::args_os()
                 .nth(1)
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
             let saved = |key| cc.storage.and_then(|s| s.get_string(key));
+            let theme = match saved("theme").as_deref() {
+                Some("light") => egui::ThemePreference::Light,
+                Some("system") => egui::ThemePreference::System,
+                _ => egui::ThemePreference::Dark,
+            };
+            theme::install(&cc.egui_ctx);
+            cc.egui_ctx.set_theme(theme);
             Ok(Box::new(Client {
                 focus_source: source.is_empty(),
                 source,
@@ -333,10 +583,20 @@ fn main() -> eframe::Result {
                     .filter(|p| p.is_dir())
                     .unwrap_or_else(default_folder),
                 active: None,
+                overwrite: false,
+                theme,
                 seed: saved("seed").is_some_and(|s| s == "true"),
             }))
         }),
     )
+}
+
+#[test]
+fn shortened_names_keep_their_ending() {
+    assert_eq!(shorten("short.txt", 20), "short.txt");
+    let short = shorten(&format!("{}.jpg.exe", "é".repeat(300)), 40);
+    assert_eq!(short.chars().count(), 40);
+    assert!(short.ends_with(".jpg.exe"));
 }
 
 #[test]
@@ -347,11 +607,12 @@ fn opening_a_link_requires_confirmation() {
         active: None,
         seed: false,
         focus_source: false,
+        overwrite: false,
+        theme: Default::default(),
     };
     let ctx = egui::Context::default();
-    let mut output = ctx.run_ui(Default::default(), |ui| {
-        egui::CentralPanel::default().show(ui, |ui| client.panel(ui));
-    });
+    theme::install(&ctx);
+    let mut output = ctx.run_ui(Default::default(), |ui| client.window(ui));
     output.textures_delta.clear();
     assert!(!output.shapes.is_empty());
     assert!(client.active.is_none());
