@@ -20,7 +20,7 @@ env:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '1cfe197d7b90ca7e7b34e4b500f7be5a6bc184cd')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'e4a1447bc7b87cd744bdf83275846fe41546bf16')
     strategy:
       fail-fast: false
       matrix:
@@ -127,13 +127,17 @@ jobs:
       - name: Test the Mac disk image
         if: runner.os == 'macOS'
         run: |
+          app="/Applications/Bear Torrent.app"
           hdiutil attach -quiet -mountpoint image out/*.dmg
-          cp -R "image/Bear Torrent.app" /Applications/
+          ditto "image/Bear Torrent.app" "$app"
           hdiutil detach -quiet image
-          open -a "Bear Torrent" 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567'
+          codesign --verify --strict "$app"
+          lipo "$app/Contents/MacOS/bear-torrent" -verify_arch arm64 x86_64
+          # Launch Services may not have indexed a freshly copied bundle by name.
+          open -n -a "$app" 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567'
           sleep 10
-          pgrep -x bear-torrent
-          pkill -x bear-torrent
+          pid=$(pgrep -f "^$app/Contents/MacOS/bear-torrent( |$)" || pgrep -x bear-torrent)
+          kill "$pid"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -291,7 +295,7 @@ jobs:
           if (Test-Path "$type\OpenWithProgids") { throw 'Uninstalling left an entry' }
 
   publish:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == '1cfe197d7b90ca7e7b34e4b500f7be5a6bc184cd'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.before == 'e4a1447bc7b87cd744bdf83275846fe41546bf16'))
     needs: [build, windows-test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
