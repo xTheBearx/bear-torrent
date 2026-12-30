@@ -46,9 +46,30 @@ bash packaging/macos.sh "$version" target/{x86_64,aarch64}-apple-darwin/release/
 
 Open the resulting `.dmg` and drag Bear Torrent to Applications. The packaging script combines both binaries with `lipo` and applies an ad hoc signature.
 
+## Code organization
+
+| Area | Responsibility |
+|---|---|
+| [Window](src/window.rs) | The event loop owns the client. [State](src/window/state.rs) handles the queue and duplicate ownership. Commands, preferences, dialogs and rendering live in separate modules. |
+| [Desktop work](src/window/lifecycle.rs) | [Pending](src/background.rs) delivers list restoration, native picker results and adapter scans without waiting in a frame. The engine checks the connection choice again before publishing a scan result. |
+| [Transfers](src/transfer.rs) | Preparation checks the proposed files. Execution owns the engine handle and commands. [Progress](src/transfer/progress.rs) derives phase and command availability from `Activity`. Use those types in tests. The window formats names and units. |
+| [Downloads](src/downloads.rs) | Selection and filtering share a visibility rule. Sorting uses numeric values before rounding. Table layout, details, action availability and presentation are separate. |
+| [Controls](src/controls.rs) | Shared buttons, fields, bars, dialogs, menus and display helpers use the same theme. |
+| [Persistence](src/list.rs) | A single writer serializes changes. [Shutdown](src/window/shutdown.rs) requests a final save and polls its acknowledgement before closing. A failed save can be retried. |
+
+The app distinguishes an unreadable list from an empty one and reports skipped entries while retaining their original error causes. The [diagnostic writer](src/diagnostics.rs) uses a bounded queue and rotates the log at 256 KiB. It may drop events if the queue fills or the disk is unavailable. Log only fixed operation names and error categories. Keep raw engine errors and any identifiers out of the logs.
+
 ## Local checks
 
-Run formatting, linting and the Rust tests on your development machine. Install missing components with `rustup component add rustfmt clippy`.
+Install Python 3.11 or later and the Rust components with `rustup component add rustfmt clippy`. Run the following from the repository root. On Windows, use `py -3` in place of `python3` and install PowerShell 7. On Linux, install `gio` and `xdg-mime`.
+
+```sh
+python3 integration/check.py
+```
+
+The command checks all seven local dependencies, runs the Python regressions, verifies Rust formatting, runs Clippy with warnings as errors, then runs the locked Rust tests, three library suites and the desktop checks for the host. With the dependencies cached, use `python3 integration/check.py --offline`. A failed step returns a nonzero exit status. Browser handoff still needs a manual check.
+
+To isolate a Rust failure, run the relevant step directly.
 
 ```sh
 cargo fmt --check -p bear-torrent
@@ -80,7 +101,7 @@ The [dependency check](.github/workflows/security.yml) runs on Mondays and can a
 python3 integration/check-dependencies.py
 ```
 
-The crates in [vendor/](vendor/) contain local changes marked `Bear Torrent patch`. Update them manually and review the overrides in [Cargo.toml](Cargo.toml) when upgrading librqbit.
+Follow the [patch maintenance guide](docs/VENDOR.md) for the seven crates in [vendor/](vendor/). It lists the upstream versions, the behavior each patch preserves, the tests to run and when an override can be removed. Run `python3 integration/vendor.py` for the offline inventory check alone. Use `python3 integration/vendor.py diff PATH --stat` to compare a local copy with the corresponding unpacked upstream crate.
 
 ## Publish a release
 

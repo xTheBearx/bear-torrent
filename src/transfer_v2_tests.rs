@@ -4,13 +4,20 @@
 use super::*;
 use crate::{
     engine::{open_session, Limits},
-    network::Choice as Allow,
+    network::{Choice as Allow, Network},
+    source,
 };
-use librqbit::Session;
+use anyhow::Context;
+use librqbit::{
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, ListOnlyResponse, Session,
+    TorrentStatsState as State,
+};
 use std::{
     fs,
     io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    path::Path,
+    time::Duration,
 };
 
 const V2: &[u8] = include_bytes!("testdata/v2.torrent");
@@ -92,7 +99,7 @@ async fn download(
     let work = run(&engine, job, rx, &tx);
     let commands = async move {
         let p = updates
-            .wait_for(|p| p.phase == Phase::Review)
+            .wait_for(|p| p.phase() == Phase::Review)
             .await?
             .clone();
         let plan = p.review.unwrap();
@@ -108,9 +115,11 @@ async fn download(
         // Padding is not counted.
         assert_eq!((p.bytes, p.total), (choice.bytes, choice.bytes));
         control.send(Action::Pause)?;
-        updates.wait_for(|p| p.phase == Phase::Paused).await?;
+        updates.wait_for(|p| p.phase() == Phase::Paused).await?;
         control.send(Action::Resume)?;
-        updates.wait_for(|p| p.status == "Seeding").await?;
+        updates
+            .wait_for(|p| p.activity == Activity::Seeding)
+            .await?;
         drop(control);
         Ok(choice)
     };
@@ -508,7 +517,10 @@ async fn review_regression_pause_during_initial_check() -> Result<()> {
             if let Poll::Ready(result) = work.as_mut().poll(cx) {
                 panic!("transfer ended before first check: {result:?}");
             }
-            if progress.borrow().status != "Checking files" {
+            if !matches!(
+                progress.borrow().activity,
+                Activity::Checking { paused: false }
+            ) {
                 return Poll::Pending;
             }
             control.send(Action::Pause).unwrap();
@@ -525,12 +537,12 @@ async fn review_regression_pause_during_initial_check() -> Result<()> {
     let commands = async move {
         let mut updates = progress;
         updates
-            .wait_for(|p| p.ready && p.phase == Phase::Paused)
+            .wait_for(|p| p.ready() && p.phase() == Phase::Paused)
             .await?;
         assert!(matches!(state(), State::Paused));
         control.send(Action::Resume)?;
         updates
-            .wait_for(|p| p.ready && p.phase == Phase::Active)
+            .wait_for(|p| p.ready() && p.phase() == Phase::Active)
             .await?;
         assert!(matches!(state(), State::Live));
         drop(control);
@@ -540,7 +552,7 @@ async fn review_regression_pause_during_initial_check() -> Result<()> {
         tokio::try_join!(work, commands)
     })
     .await??;
-    assert!(!done);
+    assert_eq!(done, End::Stopped);
     Ok(())
 }
 
@@ -551,7 +563,7 @@ async fn review_wait_for(
     let mut updates = item.task.as_ref().unwrap().progress.clone();
     let snapshot = tokio::time::timeout(
         Duration::from_secs(12),
-        updates.wait_for(|p| ready(p) || p.phase.ended()),
+        updates.wait_for(|p| ready(p) || p.phase().ended()),
     )
     .await??
     .clone();
@@ -574,18 +586,18 @@ async fn review_regression_retry_after_source_file_moved() -> Result<()> {
     };
     let mut item = crate::list::Item::new(1, job);
     item.start(&engine, |_| {});
-    let review = review_wait_for(&item, |p| p.phase == Phase::Review).await?;
-    assert_eq!(review.phase, Phase::Review, "{}", review.status);
+    let review = review_wait_for(&item, |p| p.phase() == Phase::Review).await?;
+    assert_eq!(review.phase(), Phase::Review, "{:?}", review.activity);
     item.task
         .as_ref()
         .unwrap()
         .commands
         .send(Action::Begin(HashSet::new()))?;
-    let mut snapshot = review_wait_for(&item, |p| p.phase == Phase::Complete).await?;
-    assert_eq!(snapshot.phase, Phase::Complete, "{}", snapshot.status);
+    let mut snapshot = review_wait_for(&item, |p| p.phase() == Phase::Complete).await?;
+    assert_eq!(snapshot.phase(), Phase::Complete, "{:?}", snapshot.activity);
     item.sync(Some(&store), true)?;
     // Simulate a terminal transfer failure after the user accepted the review.
-    snapshot.phase = Phase::Failed;
+    snapshot.activity = Activity::Failed(Failure::Other("Demo".into()));
     snapshot.finished = false;
     item.task.as_mut().unwrap().progress = watch::channel(snapshot).1;
     item.sync(Some(&store), true)?;
@@ -593,11 +605,11 @@ async fn review_regression_retry_after_source_file_moved() -> Result<()> {
     let mut restored = store.load().pop().unwrap();
     assert_eq!(fs::read(&restored.job.input)?, V2);
     item.start(&engine, |_| {});
-    let retry = review_wait_for(&item, |p| p.phase.ended()).await?;
+    let retry = review_wait_for(&item, |p| p.phase().ended()).await?;
     restored.start(&engine, |_| {});
-    let restart = review_wait_for(&restored, |p| p.phase.ended()).await?;
-    assert_eq!(retry.phase, Phase::Complete, "{}", retry.status);
-    assert_eq!(restart.phase, Phase::Complete, "{}", restart.status);
+    let restart = review_wait_for(&restored, |p| p.phase().ended()).await?;
+    assert_eq!(retry.phase(), Phase::Complete, "{:?}", retry.activity);
+    assert_eq!(restart.phase(), Phase::Complete, "{:?}", restart.activity);
     Ok(())
 }
 
@@ -617,30 +629,40 @@ async fn review_regression_resume_while_adapter_is_missing() -> Result<()> {
     let task = start(&engine, job, |_| {});
     let mut rx = task.progress.clone();
     let work = async {
-        rx.wait_for(|p| p.status == "Seeding").await?;
+        rx.wait_for(|p| p.activity == Activity::Seeding).await?;
         task.commands.send(Action::Pause)?;
-        rx.wait_for(|p| p.phase == Phase::Paused && p.ready).await?;
-        engine.choose(Allow::Adapter("test-unavailable".into()));
-        rx.wait_for(|p| p.status.starts_with("Waiting for") && !p.ready)
+        rx.wait_for(|p| p.phase() == Phase::Paused && p.ready())
             .await?;
-        assert_eq!(rx.borrow().phase, Phase::Paused);
+        engine.choose(Allow::Adapter("test-unavailable".into()));
+        rx.wait_for(|p| matches!(p.activity, Activity::Waiting { .. }) && !p.ready())
+            .await?;
+        assert_eq!(rx.borrow().phase(), Phase::Paused);
         // A reconnect first checks the files again. The paused state must
         // survive the check even though the engine is still initializing.
         engine.choose(Allow::Any);
-        let paused = rx.wait_for(|p| p.ready || p.phase.ended()).await?.clone();
-        assert_eq!(paused.phase, Phase::Paused, "{}", paused.status);
+        let paused = rx
+            .wait_for(|p| p.ready() || p.phase().ended())
+            .await?
+            .clone();
+        assert_eq!(paused.phase(), Phase::Paused, "{:?}", paused.activity);
         engine.choose(Allow::Adapter("test-unavailable".into()));
-        rx.wait_for(|p| p.status.starts_with("Waiting for") && !p.ready)
+        rx.wait_for(|p| matches!(p.activity, Activity::Waiting { .. }) && !p.ready())
             .await?;
         task.commands.send(Action::Resume)?;
         rx.wait_for(|p| {
-            p.phase == Phase::Active && !p.ready && p.status.starts_with("Waiting for")
+            p.phase() == Phase::Active
+                && !p.ready()
+                && matches!(p.activity, Activity::Waiting { .. })
         })
         .await?;
         engine.choose(Allow::Any);
-        let p = rx.wait_for(|p| p.ready || p.phase.ended()).await?.clone();
+        let p = rx
+            .wait_for(|p| p.ready() || p.phase().ended())
+            .await?
+            .clone();
         assert_eq!(
-            p.status, "Seeding",
+            p.activity,
+            Activity::Seeding,
             "Resume should take effect on reconnect"
         );
         Ok::<_, anyhow::Error>(())
@@ -665,7 +687,7 @@ async fn review_regression_skipped_file_does_not_block_restart() -> Result<()> {
     let task = start(&engine, job.clone(), |_| {});
     let mut rx = task.progress.clone();
     let work = async {
-        let p = rx.wait_for(|p| p.phase == Phase::Review).await?.clone();
+        let p = rx.wait_for(|p| p.phase() == Phase::Review).await?.clone();
         let skip = p
             .review
             .unwrap()
@@ -675,8 +697,8 @@ async fn review_regression_skipped_file_does_not_block_restart() -> Result<()> {
             .unwrap()
             .id;
         task.commands.send(Action::Begin(HashSet::from([skip])))?;
-        let p = rx.wait_for(|p| p.phase.ended()).await?.clone();
-        assert_eq!(p.phase, Phase::Complete, "{}", p.status);
+        let p = rx.wait_for(|p| p.phase().ended()).await?.clone();
+        assert_eq!(p.phase(), Phase::Complete, "{:?}", p.activity);
         fs::write(src.path().join("set/b-byte"), b"other user file")?;
         let task = start(
             &engine,
@@ -687,8 +709,8 @@ async fn review_regression_skipped_file_does_not_block_restart() -> Result<()> {
             |_| {},
         );
         let mut again = task.progress.clone();
-        let result = again.wait_for(|p| p.phase.ended()).await?.clone();
-        assert_eq!(result.phase, Phase::Complete, "{}", result.status);
+        let result = again.wait_for(|p| p.phase().ended()).await?.clone();
+        assert_eq!(result.phase(), Phase::Complete, "{:?}", result.activity);
 
         // A new review identifies the conflict so the user can exclude it.
         // The transfer must still reject an attempt to include that file.
@@ -699,7 +721,7 @@ async fn review_regression_skipped_file_does_not_block_restart() -> Result<()> {
             let task = start(&engine, job.clone(), |_| {});
             let mut updates = task.progress.clone();
             let review = updates
-                .wait_for(|p| p.phase == Phase::Review)
+                .wait_for(|p| p.phase() == Phase::Review)
                 .await?
                 .review
                 .clone()
@@ -711,8 +733,8 @@ async fn review_regression_skipped_file_does_not_block_restart() -> Result<()> {
                 usize::from(skipped.is_empty())
             );
             task.commands.send(Action::Begin(skipped))?;
-            let result = updates.wait_for(|p| p.phase.ended()).await?.clone();
-            assert_eq!(result.phase, expected, "{}", result.status);
+            let result = updates.wait_for(|p| p.phase().ended()).await?.clone();
+            assert_eq!(result.phase(), expected, "{:?}", result.activity);
         }
         assert_eq!(fs::read(src.path().join("set/b-byte"))?, b"other user file");
         Ok::<_, anyhow::Error>(())
@@ -732,7 +754,7 @@ async fn review_regression_quick_failure_notification() {
     // Two updates before the observer gets CPU time. An immediate write error
     // can arrive in the same executor turn as the initial file check.
     tx.send_replace(Progress {
-        phase: Phase::Active,
+        activity: Activity::Downloading,
         started: true,
         title: "Demo".into(),
         ..Default::default()

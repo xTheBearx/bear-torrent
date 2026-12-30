@@ -78,12 +78,20 @@ In Bear Torrent, open **Settings → Default torrent app…** and click **Make t
 - **Find a transfer.** Sort or filter the list. Double-click a transfer for details or right-click for available actions.
 - **Pause or resume several transfers.** Select the rows you want. Group commands affect only visible selections. **Pause** skips transfers that are checking files.
 - **Limit speeds.** Open **Settings → Settings… → Speed** to set download and upload limits for all transfers together.
-- **Continue later.** Bear Torrent saves the list. When you reopen the app, it checks your files and resumes active downloads. If a save warning appears, wait for it to clear before closing. You can retry a transfer even if the original `.torrent` file has moved.
+- **Continue later.** Bear Torrent saves the list. When you reopen the app, it checks your files and resumes active downloads. You can retry a transfer even if the original `.torrent` file has moved.
 - **Remove a transfer.** Choose **Remove from list** to keep the files on disk and clear the entry.
 - **Get notifications.** If another window is active when a download finishes or fails, Bear Torrent sends a desktop notification. On Windows, use the installer for notifications. A portable copy may only flash the taskbar button.
 - **Change the appearance.** Choose a theme under **View** or **Settings → Settings… → Look**.
 
 **Why is the download larger than my selection?** Torrents split data into pieces. When a piece spans two files, Bear Torrent may temporarily store some data from a file you skipped. It leaves the skipped file itself untouched.
+
+## If a download or the list needs attention
+
+- **A transfer is missing after a restart.** If Bear Torrent cannot read a saved entry, it shows how many it skipped and loads the rest. It leaves unreadable entries in place. Check that the drive is connected and try reopening the app.
+- **The list cannot be saved.** Bear Torrent retries while it is open. If saving fails when you quit, choose **Keep open** to return to the app or **Retry** after fixing the problem. If saving takes a long time, you can also choose **Close without saving**. Recent changes such as a pause or removal may be lost.
+- **The app is waiting for a VPN.** Check your connection in network settings. If Bear Torrent cannot read the adapter list, it retries and keeps your network restriction in place.
+
+For troubleshooting, choose **Help → Open diagnostics folder**. When a problem is recorded, `diagnostics.log` contains timestamps, operations and error categories. It leaves out torrent names, file paths, magnet links and peer addresses. Bear Torrent keeps one previous log, `diagnostics.old.log`. Each log is limited to 256 KiB. The folder also contains personal settings and transfer records. Share only the relevant log lines if you need support.
 
 ## Uninstall
 

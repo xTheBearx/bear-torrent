@@ -36,6 +36,15 @@ pub enum Network {
 }
 
 impl Choice {
+    /// Before an adapter scan finishes, only an explicit unrestricted choice is usable.
+    pub fn pending(&self) -> Network {
+        match self {
+            Choice::Any => Network::Any,
+            Choice::Adapter(name) => Network::Missing(Some(name.clone())),
+            Choice::Vpn => Network::Missing(None),
+        }
+    }
+
     pub fn save(&self) -> String {
         match self {
             Self::Vpn => "vpn".into(),
@@ -142,10 +151,10 @@ fn kind(name: &str, _: u32) -> Option<(String, bool)> {
 }
 
 /// The connected adapters, by name. IPv4 addresses are preferred, as shorter.
-pub fn adapters() -> Vec<Adapter> {
+pub fn adapters() -> anyhow::Result<Vec<Adapter>> {
     // One adapter can be listed once for each address.
     let mut found = BTreeMap::<String, (u32, Vec<IpAddr>)>::new();
-    for nic in NetworkInterface::show().unwrap_or_default() {
+    for nic in NetworkInterface::show()? {
         let ips = nic.addr.iter().map(|a| a.ip());
         let ips = ips.filter(|ip| !nic.internal && !ip.is_loopback() && usable(*ip));
         let entry = found.entry(nic.name).or_insert((nic.index, Vec::new()));
@@ -162,7 +171,7 @@ pub fn adapters() -> Vec<Adapter> {
             vpn,
         })
     });
-    found.collect()
+    Ok(found.collect())
 }
 
 /// The address that the system uses towards the internet. This sends nothing.
@@ -172,24 +181,27 @@ fn outgoing() -> Option<IpAddr> {
     Some(socket.local_addr().ok()?.ip())
 }
 
-pub fn find(choice: &Choice) -> Network {
+pub fn find(choice: &Choice) -> anyhow::Result<Network> {
+    resolve(choice, adapters)
+}
+
+fn resolve(
+    choice: &Choice,
+    scan: impl FnOnce() -> anyhow::Result<Vec<Adapter>>,
+) -> anyhow::Result<Network> {
     let found = match choice {
-        Choice::Any => return Network::Any,
-        Choice::Adapter(name) => adapters().into_iter().find(|a| a.name == *name),
+        Choice::Any => return Ok(Network::Any),
+        Choice::Adapter(name) => scan()?.into_iter().find(|a| a.name == *name),
         Choice::Vpn => {
-            let mut vpns = adapters();
-            vpns.retain(|a| a.vpn);
-            // With several, the one that carries the system's own traffic.
-            let main = (vpns.len() > 1).then(outgoing).flatten();
-            let main = vpns.iter().position(|a| Some(a.ip) == main);
-            (!vpns.is_empty()).then(|| vpns.swap_remove(main.unwrap_or(0)))
+            let mut adapters = scan()?;
+            adapters.retain(|a| a.vpn);
+            // With several, prefer the one that carries the system's own traffic.
+            let main = (adapters.len() > 1).then(outgoing).flatten();
+            let main = adapters.iter().position(|a| Some(a.ip) == main);
+            (!adapters.is_empty()).then(|| adapters.swap_remove(main.unwrap_or(0)))
         }
     };
-    match (found, choice) {
-        (Some(adapter), _) => Network::Only(adapter),
-        (None, Choice::Adapter(name)) => Network::Missing(Some(name.clone())),
-        (None, _) => Network::Missing(None),
-    }
+    Ok(found.map(Network::Only).unwrap_or_else(|| choice.pending()))
 }
 
 #[cfg(test)]
@@ -198,16 +210,48 @@ mod tests {
 
     #[test]
     fn a_missing_adapter_is_never_any_network() {
-        assert_eq!(find(&Choice::Any), Network::Any);
+        let lan = Adapter {
+            name: "lan".into(),
+            index: 1,
+            ip: "192.0.2.1".parse().unwrap(),
+            vpn: false,
+        };
+        let vpn = Adapter {
+            name: "vpn".into(),
+            index: 2,
+            ip: "192.0.2.2".parse().unwrap(),
+            vpn: true,
+        };
+        let scan = || Ok(vec![lan.clone(), vpn.clone()]);
         let gone = Choice::Adapter("no such".into());
-        assert_eq!(find(&gone), Network::Missing(Some("no such".into())));
-        for a in adapters() {
-            assert_eq!(find(&Choice::Adapter(a.name.clone())), Network::Only(a));
+        assert_eq!(
+            resolve(&gone, scan).unwrap(),
+            Network::Missing(Some("no such".into()))
+        );
+        for adapter in [lan.clone(), vpn.clone()] {
+            let choice = Choice::Adapter(adapter.name.clone());
+            assert_eq!(resolve(&choice, scan).unwrap(), Network::Only(adapter));
         }
-        match find(&Choice::Vpn) {
-            Network::Only(a) => assert!(a.vpn),
-            other => assert_eq!(other, Network::Missing(None)),
+        assert_eq!(resolve(&Choice::Vpn, scan).unwrap(), Network::Only(vpn));
+        assert_eq!(
+            resolve(&Choice::Vpn, || Ok(vec![lan])).unwrap(),
+            Network::Missing(None)
+        );
+    }
+
+    #[test]
+    fn scan_failure_is_distinct_from_no_adapters_and_never_relaxes_the_choice() {
+        assert_eq!(find(&Choice::Any).unwrap(), Network::Any);
+        let failed = || Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into());
+        for choice in [Choice::Vpn, Choice::Adapter("preferred".into())] {
+            assert!(resolve(&choice, failed).unwrap_err().is::<std::io::Error>());
+            assert!(matches!(choice.pending(), Network::Missing(_)));
+            assert_eq!(resolve(&choice, || Ok(vec![])).unwrap(), choice.pending());
         }
+        assert_eq!(
+            resolve(&Choice::Any, || panic!("must not scan")).unwrap(),
+            Network::Any
+        );
     }
 
     #[test]

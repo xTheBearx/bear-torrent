@@ -1,14 +1,24 @@
 //! Checks on what a torrent wants to write. Everything in a torrent, including
 //! its file names, is chosen by whoever made it.
 
-use anyhow::{bail, ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
 
-/// Starts every refusal, so the window can show it as one.
-pub const BLOCKED: &str = "Blocked for safety: ";
+/// A refusal remains recognizable even if presentation text or error context changes.
+#[derive(Debug)]
+pub struct Blocked(pub String);
+
+impl std::fmt::Display for Blocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Blocked for safety: {}", self.0)
+    }
+}
+
+impl std::error::Error for Blocked {}
+
 const MAX_FILES: usize = 100_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,19 +48,21 @@ fn check_name(name: &str, windows: bool) -> Result<()> {
     let shown = clean(name);
     ensure!(
         !name.is_empty() && name != "." && name != "..",
-        "{BLOCKED}a file in this torrent has no usable name."
+        Blocked("a file in this torrent has no usable name.".into())
     );
     ensure!(
         !name.contains(['/', '\\']),
-        "{BLOCKED}the name “{shown}” contains a folder separator."
+        Blocked(format!("the name “{shown}” contains a folder separator."))
     );
     ensure!(
         !name.chars().any(deceptive),
-        "{BLOCKED}the name “{shown}” contains hidden characters that disguise it."
+        Blocked(format!(
+            "the name “{shown}” contains hidden characters that disguise it."
+        ))
     );
     ensure!(
         name.len() <= 255,
-        "{BLOCKED}a file name in this torrent is too long."
+        Blocked("a file name in this torrent is too long.".into())
     );
     if windows {
         // Windows treats these as devices, other drives, hidden streams, special
@@ -70,7 +82,9 @@ fn check_name(name: &str, windows: bool) -> Result<()> {
                 && !name.contains(['<', '>', ':', '"', '|', '?', '*'])
                 && !name.ends_with(['.', ' '])
                 && !name.contains(".{"),
-            "{BLOCKED}Windows cannot safely save a file named “{shown}”."
+            Blocked(format!(
+                "Windows cannot safely save a file named “{shown}”."
+            ))
         );
     }
     Ok(())
@@ -81,7 +95,7 @@ fn check_name(name: &str, windows: bool) -> Result<()> {
 pub fn check_paths(paths: &[Vec<String>], windows: bool) -> Result<()> {
     ensure!(
         paths.len() <= MAX_FILES,
-        "{BLOCKED}this torrent has more than {MAX_FILES} files."
+        Blocked(format!("this torrent has more than {MAX_FILES} files."))
     );
     let key = |parts: &[String]| {
         let path = parts.join("/");
@@ -94,28 +108,34 @@ pub fn check_paths(paths: &[Vec<String>], windows: bool) -> Result<()> {
     };
     let mut files = HashSet::new();
     for parts in paths {
-        ensure!(!parts.is_empty(), "{BLOCKED}a file has no name.");
+        ensure!(!parts.is_empty(), Blocked("a file has no name.".into()));
         for part in parts {
             check_name(part, windows)?;
         }
         // In a home folder these are settings, some of which run at login.
         ensure!(
             !parts[0].starts_with('.'),
-            "{BLOCKED}“{}” would be a hidden file or folder, which can change your settings.",
-            clean(&parts[0])
+            Blocked(format!(
+                "“{}” would be a hidden file or folder, which can change your settings.",
+                clean(&parts[0])
+            ))
         );
         ensure!(
             files.insert(key(parts)),
-            "{BLOCKED}two files in this torrent share the name “{}”.",
-            clean(&parts.join("/"))
+            Blocked(format!(
+                "two files in this torrent share the name “{}”.",
+                clean(&parts.join("/"))
+            ))
         );
     }
     for parts in paths {
         for end in 1..parts.len() {
             ensure!(
                 !files.contains(&key(&parts[..end])),
-                "{BLOCKED}“{}” is both a file and a folder.",
-                clean(&parts[..end].join("/"))
+                Blocked(format!(
+                    "“{}” is both a file and a folder.",
+                    clean(&parts[..end].join("/"))
+                ))
             );
         }
     }
@@ -147,11 +167,13 @@ pub fn check_disk(
         match base.join(parent).symlink_metadata() {
             Ok(meta) => ensure!(
                 meta.is_dir(),
-                "{BLOCKED}“{}” in the download folder is a link or a file, not a folder.",
-                clean(&parent.display().to_string())
+                Blocked(format!(
+                    "“{}” in the download folder is a link or a file, not a folder.",
+                    clean(&parent.display().to_string())
+                ))
             ),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => bail!("Cannot check “{shown}”: {e}"),
+            Err(e) => return Err(e).with_context(|| format!("Cannot check “{shown}”")),
         }
         folders.insert(parent.to_path_buf());
     }
@@ -160,18 +182,22 @@ pub fn check_disk(
             // Writing through a link would change a file somewhere else.
             ensure!(
                 meta.is_file(),
-                "{BLOCKED}“{shown}” already exists and is not a normal file."
+                Blocked(format!(
+                    "“{shown}” already exists and is not a normal file."
+                ))
             );
             // An unfinished download is never larger than the real file.
             ensure!(
                 meta.len() <= len,
-                "{BLOCKED}“{shown}” already exists and is a different, larger file. \
+                Blocked(format!(
+                    "“{shown}” already exists and is a different, larger file. \
                  Move it or choose another folder."
+                ))
             );
             Ok(Some(meta))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => bail!("Cannot check “{shown}”: {e}"),
+        Err(e) => Err(e).with_context(|| format!("Cannot check “{shown}”")),
     }
 }
 
@@ -275,9 +301,9 @@ mod tests {
             "a\\b",
             &long,
         ] {
-            let error = check_paths(&paths(&[bad]), false).unwrap_err().to_string();
-            assert!(error.starts_with(BLOCKED), "{error}");
-            assert!(!error.chars().any(deceptive));
+            let error = check_paths(&paths(&[bad]), false).unwrap_err();
+            assert!(error.is::<Blocked>(), "{error}");
+            assert!(!error.to_string().chars().any(deceptive));
         }
         for bad in [
             "C:evil.exe",

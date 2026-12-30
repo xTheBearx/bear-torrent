@@ -1,10 +1,7 @@
 //! One torrent engine for every transfer. It runs only while a transfer needs it,
 //! and only on the network the user chose.
 
-use crate::{
-    network::{self, Choice, Network},
-    safety,
-};
+use crate::network::{self, Choice, Network};
 use anyhow::Result;
 use librqbit::{limits::LimitsConfig, DhtSessionConfig, ListenerOptions, Session, SessionOptions};
 use std::{
@@ -16,7 +13,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 /// Bytes per second. None is unlimited.
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
@@ -29,7 +26,8 @@ struct Shared {
     /// For tests: stay on this computer.
     local: bool,
     limits: Mutex<Limits>,
-    choice: Mutex<Choice>,
+    choice: Mutex<(Choice, u64)>,
+    refresh: Arc<Notify>,
     network: watch::Sender<Network>,
     open: tokio::sync::Mutex<Option<(Network, Arc<Session>)>>,
     users: AtomicUsize,
@@ -55,21 +53,50 @@ impl Engine {
         let engine = Self(Arc::new(Shared {
             local,
             limits: limits.into(),
-            network: watch::channel(network::find(&choice)).0,
-            choice: choice.into(),
+            network: watch::channel(choice.pending()).0,
+            choice: (choice, 0).into(),
+            refresh: Arc::default(),
             open: Default::default(),
             users: 0.into(),
             files: 0.into(),
         }));
         // Notice when the chosen network goes away or comes back.
         let shared = Arc::downgrade(&engine.0);
+        let refresh = engine.0.refresh.clone();
         tokio::spawn(async move {
+            let mut scan_failed = false;
             loop {
-                tokio::time::sleep(Duration::from_secs(2)).await;
                 let Some(engine) = shared.upgrade().map(Engine) else {
                     return;
                 };
-                let _ = tokio::task::spawn_blocking(move || engine.look()).await;
+                let (choice, version) = engine.0.choice.lock().unwrap().clone();
+                if choice != Choice::Any {
+                    let waiting = choice.pending();
+                    // Neither the UI nor a lock is held across system enumeration.
+                    let scan = tokio::task::spawn_blocking(move || network::find(&choice)).await;
+                    let network = match scan {
+                        Ok(Ok(network)) => {
+                            scan_failed = false;
+                            network
+                        }
+                        _ => {
+                            if !scan_failed {
+                                crate::diagnostics::record(
+                                    "adapter scan",
+                                    "could not list connections",
+                                );
+                            }
+                            scan_failed = true;
+                            waiting
+                        }
+                    };
+                    engine.scanned(version, network);
+                }
+                drop(engine);
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+                    _ = refresh.notified() => {},
+                }
             }
         });
         engine
@@ -89,14 +116,24 @@ impl Engine {
 
     /// Use only this from now on.
     pub fn choose(&self, choice: Choice) {
-        *self.0.choice.lock().unwrap() = choice;
-        self.look();
+        let mut current = self.0.choice.lock().unwrap();
+        if current.0 != choice {
+            current.1 = current.1.wrapping_add(1);
+            current.0 = choice;
+            self.publish(current.0.pending());
+            self.0.refresh.notify_one();
+        }
     }
 
-    fn look(&self) {
-        // Held throughout, so that an older look cannot undo a newer choice.
-        let choice = self.0.choice.lock().unwrap();
-        let now = network::find(&choice);
+    fn scanned(&self, version: u64, network: Network) {
+        // Reject old results even if the user changed away and then back.
+        let current = self.0.choice.lock().unwrap();
+        if current.1 == version {
+            self.publish(network);
+        }
+    }
+
+    fn publish(&self, now: Network) {
         let changed = self.0.network.send_if_modified(|old| {
             let changed = *old != now;
             *old = now;
@@ -134,8 +171,14 @@ impl Engine {
                 continue;
             }
             let mut open = self.0.open.lock().await;
+            if *current.borrow() != network {
+                continue;
+            }
             if let Some((_, old)) = open.take_if(|(on, _)| *on != network) {
                 old.stop().await;
+                if *current.borrow() != network {
+                    continue;
+                }
             }
             let session = match &*open {
                 Some((_, session)) => session.clone(),
@@ -143,6 +186,7 @@ impl Engine {
                     let limits = *self.0.limits.lock().unwrap();
                     match open_session(&network, limits, self.0.local).await {
                         Ok(session) => session,
+                        Err(_) if *current.borrow() != network => continue,
                         Err(e) => {
                             // An adapter that comes or goes can need a moment.
                             tries += 1;
@@ -156,6 +200,12 @@ impl Engine {
                     }
                 }
             };
+            // The preference may have changed while opening a session.
+            if *current.borrow() != network {
+                session.stop().await;
+                *open = None;
+                continue;
+            }
             *open = Some((network.clone(), session.clone()));
             self.0.users.fetch_add(1, SeqCst);
             return Ok(Lease {
@@ -169,11 +219,10 @@ impl Engine {
     /// How many more files the system lets the app open.
     #[cfg(unix)]
     pub fn most_files(&self) -> Option<usize> {
-        Some(safety::most_open_files().saturating_sub(self.0.files.load(SeqCst)))
+        Some(crate::safety::most_open_files().saturating_sub(self.0.files.load(SeqCst)))
     }
     #[cfg(not(unix))]
     pub fn most_files(&self) -> Option<usize> {
-        let _ = safety::BLOCKED;
         None
     }
 
@@ -244,4 +293,20 @@ async fn nothing_starts_until_the_chosen_network_is_there() {
     assert!(engine.0.open.lock().await.is_none());
     engine.choose(Choice::Any);
     assert_eq!(engine.lease().await.unwrap().network, Network::Any);
+}
+
+#[tokio::test]
+async fn an_old_scan_cannot_restore_an_unrestricted_connection() {
+    let engine = Engine::new(Limits::default(), Choice::Any, true);
+    let choice = Choice::Adapter("no such adapter".into());
+    engine.choose(choice.clone());
+    assert_eq!(*engine.network().borrow(), choice.pending());
+    engine.scanned(0, Network::Any);
+    assert_eq!(*engine.network().borrow(), choice.pending());
+    engine.choose(Choice::Any);
+    engine.scanned(1, choice.pending());
+    assert_eq!(*engine.network().borrow(), Network::Any);
+    engine.choose(choice.clone());
+    engine.scanned(1, Network::Any);
+    assert_eq!(*engine.network().borrow(), choice.pending());
 }

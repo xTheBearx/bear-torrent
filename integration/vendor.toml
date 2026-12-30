@@ -1,0 +1,50 @@
+# Reviewed local trees. See docs/VENDOR.md before changing any fingerprint.
+
+[librqbit]
+version = "9.1.0"
+repository = "https://github.com/ikatson/rqbit"
+library_tests = false
+published_sha256 = "dcc5fe203a7f87474e4da6b1f93029c006aa50877faeedf1831b72a4ce2996a4"
+sha256 = "6857b374bfb3452e7340c7e44dff7f9ef3b228e549bc3c4a5bd737da8cc749a0"
+
+[librqbit-core]
+version = "9.1.0"
+repository = "https://github.com/ikatson/rqbit"
+library_tests = true
+published_sha256 = "adf21c60779e03fcd494248841b8d320057d2a74ce91e5b6e6ca5911257942e0"
+sha256 = "636d10c9348c33736a072250cf9a7bd309ac65c55ae21ffb496efe2ee6289d97"
+
+[librqbit-dht]
+version = "9.1.0"
+repository = "https://github.com/ikatson/rqbit"
+library_tests = false
+published_sha256 = "aba322878ab6e60c1267c5ae1adcc49d2e2775ecf25591257fc0ea2d6adb53b8"
+sha256 = "eda71ba6a7283fc0fb8aa44afc8f2de884b47a07b99f0d0e51c15409207c1ea3"
+
+[librqbit-dualstack-sockets]
+version = "0.7.0"
+repository = "https://github.com/ikatson/librqbit-dualstack-sockets"
+library_tests = false
+published_sha256 = "52fff0e4fdff25e2a9b3e1d3d66338dabc3b4960f0c4f186abc7708eb314d246"
+sha256 = "76bd2870ffa5de94d8c630b98e0607190a708c57e65d87aa007c69270ea78cca"
+
+[librqbit-peer-protocol]
+version = "9.1.0"
+repository = "https://github.com/ikatson/rqbit"
+library_tests = true
+published_sha256 = "924a854b07d0518e9d8ffea199aeddaa8db322372df6dd3b35ea784934074019"
+sha256 = "726dce2c752e95438d257b3f9d116bc90a5eebc7be6aa254f90d073f55d60794"
+
+[librqbit-tracker-comms]
+version = "9.1.0"
+repository = "https://github.com/ikatson/rqbit"
+library_tests = true
+published_sha256 = "13ba33454b5243561d9c56938bff92b76d65f8f024eee38cda98a51cee8be3da"
+sha256 = "fdc0987f3db8ca9d2c3e3951746f3c18e5cc902a4a79280a6d1545054fca71f4"
+
+[librqbit-utp]
+version = "0.7.0"
+repository = "https://github.com/ikatson/librqbit-utp"
+library_tests = false
+published_sha256 = "443c12d6861c22fcf979fc59694f12621d7db85b5a7efd742dec34d6be24315c"
+sha256 = "40a97743e5d818b7160bdb6d6dbd67819a9ca80216ff38cb970703993303f430"

@@ -1,8 +1,9 @@
 //! The transfers in the window, and the copy on disk that brings them back.
 
 use crate::{
+    diagnostics,
     engine::Engine,
-    transfer::{self, Job, News, Phase, Progress, Torrent, Transfer},
+    transfer::{self, Activity, Job, News, Phase, Progress, Torrent, Transfer},
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -53,7 +54,7 @@ enum Change {
 
 enum Request {
     Change(String, Change),
-    Flush(mpsc::Sender<()>),
+    Flush(mpsc::Sender<Result<()>>),
 }
 
 impl Store {
@@ -85,23 +86,47 @@ impl Store {
         self.warning.lock().unwrap().clone()
     }
 
-    /// Wait for all earlier requests and retry any pending changes once.
-    pub fn flush(&self) -> Result<()> {
+    /// A nonblocking barrier. The writer replies with the result for *this*
+    /// point in the queue, before any subsequent requests can change it.
+    pub fn request_flush(&self) -> Result<mpsc::Receiver<Result<()>>> {
         let (tx, rx) = mpsc::channel();
         self.requests
             .send(Request::Flush(tx))
             .map_err(|_| anyhow::anyhow!("the list writer stopped"))?;
-        rx.recv()?;
-        if let Some(error) = self.warning() {
-            anyhow::bail!("{error}");
-        }
-        Ok(())
+        Ok(rx)
     }
 
-    pub fn load(&self) -> Vec<Item> {
-        // Reads are infrequent (normally only at startup).
-        let _ = self.flush();
+    /// Only called on a new store, before the first window update can write.
+    pub fn restore(&self) -> Result<Restored> {
         self.files.load()
+    }
+
+    #[cfg(test)]
+    pub fn flush(&self) -> Result<()> {
+        self.request_flush()?
+            .recv_timeout(Duration::from_secs(10))?
+    }
+
+    #[cfg(test)]
+    pub fn load(&self) -> Vec<Item> {
+        self.flush().unwrap();
+        self.restore().unwrap().items
+    }
+}
+
+/// Retain partial results and the original cause even if one row is unreadable.
+#[derive(Default)]
+pub struct Restored {
+    pub items: Vec<Item>,
+    pub skipped: usize,
+    pub first_error: Option<anyhow::Error>,
+}
+
+impl Restored {
+    fn skip(&mut self, error: anyhow::Error) {
+        self.skipped += 1;
+        diagnostics::error("restore record", &error);
+        self.first_error.get_or_insert(error);
     }
 }
 
@@ -156,13 +181,22 @@ impl Files {
                 });
                 retry_at = Instant::now() + RETRY;
             }
+            let mut warning = warning.lock().unwrap();
             if pending.is_empty() {
-                *warning.lock().unwrap() = None;
+                *warning = None;
             } else if let Some(error) = error {
-                *warning.lock().unwrap() = Some(format!("{error:#}"));
+                let message = format!("{error:#}");
+                if warning.as_ref() != Some(&message) {
+                    diagnostics::error("save list", &error);
+                }
+                *warning = Some(message);
             }
             if let Some(done) = flushed {
-                let _ = done.send(());
+                let result = match warning.as_deref() {
+                    Some(message) => Err(anyhow::anyhow!("{message}")),
+                    None => Ok(()),
+                };
+                let _ = done.send(result);
             }
         }
     }
@@ -205,21 +239,39 @@ impl Files {
 
     fn read(&self, path: &Path) -> Result<(String, Saved)> {
         let hash = path.file_stem().and_then(|s| s.to_str()).context("name")?;
-        ensure!(hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
-        ensure!(self.torrent(hash).is_file());
-        let saved: Saved = serde_json::from_slice(&fs::read(path)?)?;
-        ensure!(saved.folder.is_absolute());
+        ensure!(
+            hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+            "Invalid record name."
+        );
+        let meta = self
+            .torrent(hash)
+            .metadata()
+            .context("Cannot read the saved torrent")?;
+        ensure!(meta.is_file(), "The saved torrent is not a file.");
+        let bytes = fs::read(path).context("Cannot read the saved record")?;
+        let saved: Saved = serde_json::from_slice(&bytes).context("Invalid saved record")?;
+        ensure!(saved.folder.is_absolute(), "Invalid download folder.");
         Ok((hash.into(), saved))
     }
 
-    /// Everything that can be read, in order.
-    pub fn load(&self) -> Vec<Item> {
-        let files = fs::read_dir(&self.0).into_iter().flatten().flatten();
-        let mut all: Vec<_> = files
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "json"))
-            .filter_map(|p| self.read(&p).ok())
-            .collect();
+    fn load(&self) -> Result<Restored> {
+        let mut report = Restored::default();
+        let mut all = Vec::new();
+        for entry in fs::read_dir(&self.0).context("Cannot open the download list")? {
+            let path = match entry {
+                Ok(entry) => entry.path(),
+                Err(error) => {
+                    report.skip(error.into());
+                    continue;
+                }
+            };
+            if path.extension().is_some_and(|e| e == "json") {
+                match self.read(&path) {
+                    Ok(record) => all.push(record),
+                    Err(error) => report.skip(error),
+                }
+            }
+        }
         all.sort_by_key(|(_, s)| s.order);
         let restore = |(hash, saved): (String, Saved)| Item {
             id: saved.order,
@@ -238,7 +290,8 @@ impl Files {
             hash: Some(hash),
             saved: Some(saved),
         };
-        all.into_iter().map(restore).collect()
+        report.items = all.into_iter().map(restore).collect();
+        Ok(report)
     }
 }
 
@@ -298,15 +351,13 @@ impl Item {
         let mut p = match &self.task {
             Some(task) => task.progress.borrow().clone(),
             None => Progress {
-                phase: Phase::Stopped,
-                status: "Stopped".into(),
+                activity: Activity::Stopped,
                 ..Default::default()
             },
         };
         if let Some(saved) = &self.saved {
             if self.task.is_none() && saved.state == State::Done {
-                p.phase = Phase::Complete;
-                p.status = "Download complete".into();
+                p.activity = Activity::Complete;
                 p.finished = true;
             }
             if p.title.is_empty() {
@@ -325,8 +376,8 @@ impl Item {
             let p = task.progress.borrow();
             if let Some(torrent) = &p.torrent {
                 self.hash.get_or_insert_with(|| torrent.hash.clone());
-                self.begun |=
-                    p.started || matches!(p.phase, Phase::Active | Phase::Paused | Phase::Complete);
+                self.begun |= p.started
+                    || matches!(p.phase(), Phase::Active | Phase::Paused | Phase::Complete);
                 if self.begun && self.accepted_torrent.is_none() {
                     self.accepted_torrent = Some(torrent.clone());
                 }
@@ -353,7 +404,7 @@ impl Item {
             folder: self.job.folder.clone(),
             skipped: self.skipped.iter().copied().collect(),
             seed: self.job.seed,
-            state: match p.phase {
+            state: match p.phase() {
                 Phase::Active => State::Running,
                 Phase::Complete => State::Done,
                 _ => State::Stopped,
@@ -468,6 +519,22 @@ mod tests {
     }
 
     #[test]
+    fn restoration_keeps_read_errors_distinct_from_an_empty_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("records");
+        let store = Store::new(path.clone()).unwrap();
+        assert!(store.restore().unwrap().first_error.is_none());
+        let hash = "b".repeat(40);
+        fs::write(store.files.details(&hash), "{").unwrap();
+        fs::write(store.files.torrent(&hash), "data").unwrap();
+        let report = store.restore().unwrap();
+        assert_eq!(report.skipped, 1);
+        assert!(report.first_error.unwrap().is::<serde_json::Error>());
+        fs::rename(path, tmp.path().join("offline")).unwrap();
+        assert!(store.restore().err().unwrap().is::<std::io::Error>());
+    }
+
+    #[test]
     fn the_list_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("list")).unwrap();
@@ -490,11 +557,15 @@ mod tests {
         // Damaged and foreign files are left out.
         fs::write(store.files.0.join("x.json"), "{}").unwrap();
         fs::write(store.files.details(&"a".repeat(40)), "{").unwrap();
-        let mut items = store.load();
+        store.flush().unwrap();
+        let restored = store.restore().unwrap();
+        assert_eq!(restored.skipped, 2);
+        assert!(restored.first_error.is_some());
+        let mut items = restored.items;
         let ids: Vec<_> = items.iter().map(|i| (i.id, i.should_go_on())).collect();
         assert_eq!(ids, [(1, false), (2, false), (3, true)]);
-        assert_eq!(items[0].progress().phase, Phase::Stopped);
-        assert_eq!(items[1].progress().phase, Phase::Complete);
+        assert_eq!(items[0].progress().phase(), Phase::Stopped);
+        assert_eq!(items[1].progress().phase(), Phase::Complete);
         assert_eq!(items[0].progress().title, "Fake");
         assert!(items[0].skipped.contains(&7));
         let torrent = PathBuf::from(&items[2].job.input);

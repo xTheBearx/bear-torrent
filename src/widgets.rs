@@ -1,7 +1,7 @@
 //! Pieces of the window that show or change one thing.
 
 use crate::{
-    controls::*,
+    controls::{note, table_title, tick, Columns, Tone},
     safety::Risk,
     theme::{colors, LIST_ROW, TABLE_HEADER},
     transfer::Review,
@@ -37,7 +37,9 @@ pub fn size(bytes: u64) -> String {
     unreachable!()
 }
 
-pub fn open_folder(folder: &Path) {
+/// Report whether the file manager started. It can stay open indefinitely,
+/// so reap the child independently of the request to show the folder.
+pub fn open_folder(folder: &Path) -> bool {
     let program = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -45,9 +47,11 @@ pub fn open_folder(folder: &Path) {
     } else {
         "xdg-open"
     };
-    if let Ok(mut child) = std::process::Command::new(program).arg(folder).spawn() {
-        std::thread::spawn(move || child.wait());
-    }
+    let Ok(mut child) = std::process::Command::new(program).arg(folder).spawn() else {
+        return false;
+    };
+    std::thread::spawn(move || child.wait());
+    true
 }
 
 pub fn count(n: usize, noun: &str) -> String {
@@ -196,13 +200,8 @@ pub fn review_panel(
         ui.label("Save to");
         path_label(ui, folder);
     });
-    let risky = |risk| {
-        let chosen = plan.files.iter().filter(|f| !skipped.contains(&f.id));
-        chosen.filter(|f| f.risk == Some(risk)).count()
-    };
-    let (disguised, programs) = (risky(Risk::Disguised), risky(Risk::Program));
-    if disguised > 0 {
-        let who = match disguised {
+    if choice.disguised > 0 {
+        let who = match choice.disguised {
             1 => "1 program is".into(),
             n => format!("{n} programs are"),
         };
@@ -210,10 +209,10 @@ pub fn review_panel(
             "{who} pretending to be another kind of file. This is a common way to spread malware."
         );
         note(ui, Tone::Danger, &text, None);
-    } else if programs > 0 {
+    } else if choice.programs > 0 {
         let text = format!(
             "{} can run code when opened. Open programs only if you trust the source.",
-            count(programs, "file")
+            count(choice.programs, "file")
         );
         note(ui, Tone::Warning, &text, None);
     }

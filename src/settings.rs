@@ -2,6 +2,7 @@
 //! the system to open links with this app.
 
 use crate::{
+    background::Pending,
     controls::*,
     default_app::{self, Opens, Outcome},
     engine::Limits,
@@ -187,6 +188,8 @@ pub struct Settings {
     values: Values,
     adapters: Vec<Adapter>,
     adapters_read: Option<Instant>,
+    scan: Option<Pending<anyhow::Result<Vec<Adapter>>>>,
+    scan_failed: bool,
     default_app: DefaultApp,
 }
 
@@ -207,6 +210,8 @@ impl Settings {
             values,
             adapters: Vec::new(),
             adapters_read: None,
+            scan: None,
+            scan_failed: false,
             default_app: DefaultApp::default(),
         }
     }
@@ -332,9 +337,32 @@ impl Settings {
         let old = self
             .adapters_read
             .is_none_or(|t| t.elapsed() > Duration::from_secs(2));
-        if old {
-            self.adapters = network::adapters();
+        if old && self.scan.is_none() {
+            self.scan = Some(Pending::start(ui.ctx(), network::adapters));
+        }
+        if let Some(result) = self.scan.as_ref().and_then(|scan| scan.poll(ui.ctx())) {
+            self.scan = None;
             self.adapters_read = Some(Instant::now());
+            match result {
+                Ok(Ok(adapters)) => {
+                    self.adapters = adapters;
+                    self.scan_failed = false;
+                }
+                _ => {
+                    self.adapters.clear();
+                    self.scan_failed = true;
+                }
+            }
+        }
+        if self.scan_failed {
+            note(
+                ui,
+                Tone::Warning,
+                "Cannot list network adapters. Retrying…",
+                None,
+            );
+        } else if self.adapters_read.is_none() {
+            ui.weak("Looking for network adapters…");
         }
         ui.ctx().request_repaint_after(Duration::from_secs(1));
         let name = |choice: &Choice| match choice {

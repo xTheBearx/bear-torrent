@@ -1,0 +1,68 @@
+//! Menu containers, command rows and separators.
+
+use super::{line, width_of, words};
+use crate::theme::{colors, MENU_ROW};
+use eframe::egui::{self, Rect, Role, Sense, Ui, WidgetInfo};
+
+/// One command in a menu. Returns true, and closes the menu, when it is chosen.
+pub fn menu_row(ui: &mut Ui, enabled: bool, on: bool, text: &str, keys: &str) -> bool {
+    let p = colors(ui);
+    let size = egui::vec2(ui.available_width(), MENU_ROW);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let here = enabled && (response.hovered() || response.has_focus());
+    let (color, weak) = if here {
+        ui.painter().rect_filled(rect, 0., p.selection);
+        (p.on_selection, p.on_selection)
+    } else if enabled {
+        (p.text, p.muted)
+    } else {
+        (p.disabled, p.disabled)
+    };
+    if on {
+        let mark = Rect::from_min_size(rect.min + egui::vec2(6., 0.), egui::vec2(18., MENU_ROW));
+        words(ui, mark, "✓".into(), color);
+    }
+    let end = rect.right() - 8.;
+    let keys_at = end - width_of(ui, keys);
+    let inner = rect.with_min_x(rect.left() + 24.);
+    words(ui, inner.with_max_x(keys_at - 4.), text.into(), color);
+    words(
+        ui,
+        Rect::from_x_y_ranges(keys_at - 1.0..=end + 2., rect.y_range()),
+        keys.into(),
+        weak,
+    );
+    response.widget_info(|| WidgetInfo::selected(Role::MenuItem, enabled, on, text));
+    let chosen = enabled && response.clicked();
+    if chosen {
+        ui.close();
+    }
+    chosen
+}
+
+pub fn menu_line(ui: &mut Ui) {
+    let size = egui::vec2(ui.available_width(), 7.);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let x = rect.left() + 6.0..=rect.right() - 6.;
+    ui.painter()
+        .hline(x, rect.center().y, line(colors(ui).border));
+}
+
+/// Set up the inside of a menu.
+pub fn menu_body(ui: &mut Ui, width: f32) {
+    ui.spacing_mut().item_spacing.y = 0.;
+    ui.set_width(width);
+}
+
+/// A menu in the bar at the top.
+pub fn menu(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) {
+    ui.menu_button(name, |ui| {
+        menu_body(ui, 250.);
+        add(ui);
+    });
+}

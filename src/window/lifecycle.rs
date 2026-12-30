@@ -1,0 +1,210 @@
+//! Desktop jobs. All paths and native dialog results are resolved outside a frame.
+
+use super::*;
+use crate::{diagnostics, list::Restored};
+
+pub(super) enum Pick {
+    Torrent,
+    Folder,
+}
+
+pub(super) struct Startup {
+    folder: PathBuf,
+    storage: anyhow::Result<Option<(Store, Restored)>>,
+}
+
+impl Startup {
+    fn load(previous: PathBuf, data: Option<PathBuf>) -> Self {
+        let folder = if previous.is_dir() {
+            previous
+        } else {
+            preferences::default_folder()
+        };
+        let storage = data
+            .map(|directory| {
+                let store = Store::new(directory.join("transfers"))?;
+                let restored = store.restore()?;
+                Ok((store, restored))
+            })
+            .transpose();
+        Self { folder, storage }
+    }
+}
+
+impl Client {
+    pub fn begin_loading(&mut self, data: Option<PathBuf>, ctx: &egui::Context) {
+        if let Some(directory) = data.as_ref() {
+            diagnostics::start(directory.clone());
+        }
+        self.data_directory = data.clone();
+        let previous = self.folder.clone();
+        self.startup = Some(Pending::start(ctx, move || Startup::load(previous, data)));
+    }
+
+    fn loaded(&mut self, startup: Startup, ctx: &egui::Context) {
+        self.folder = startup.folder;
+        match startup.storage {
+            Ok(Some((store, restored))) => {
+                self.store = Some(store);
+                self.items = restored.items;
+                if let Some(error) = restored.first_error {
+                    self.restore_warning = Some(format!(
+                        "Could not restore {} saved {}. {}",
+                        restored.skipped,
+                        if restored.skipped == 1 {
+                            "transfer"
+                        } else {
+                            "transfers"
+                        },
+                        safety::clean(&format!("{error:#}"))
+                    ));
+                }
+                // A link from launch or another window takes precedence over the list.
+                if !self.items.is_empty() && self.source.is_empty() && self.page == Page::Add {
+                    self.page = Page::List;
+                }
+                self.go_on(ctx);
+            }
+            Err(error) => {
+                diagnostics::error("open download list", &error);
+                self.restore_warning = Some(format!(
+                    "Could not open the download list. Changes will not be saved. {}",
+                    safety::clean(&format!("{error:#}"))
+                ));
+            }
+            Ok(None) => {} // list_warning explains that this session has no store.
+        }
+    }
+
+    pub(super) fn pick(&mut self, ctx: &egui::Context, kind: Pick) {
+        if self.picker.is_some() {
+            return;
+        }
+        // Let rfd start the platform dialog on the event thread (required on macOS).
+        let dialog = rfd::AsyncFileDialog::new();
+        let pending = match kind {
+            Pick::Torrent => {
+                let file = dialog.add_filter("Torrent", &["torrent"]).pick_file();
+                Pending::from_future(ctx, async move { file.await.map(|f| f.path().to_owned()) })
+            }
+            Pick::Folder => {
+                let folder = dialog.pick_folder();
+                Pending::from_future(
+                    ctx,
+                    async move { folder.await.map(|f| f.path().to_owned()) },
+                )
+            }
+        };
+        self.picker = Some((kind, pending));
+    }
+
+    pub(super) fn show_folder(&mut self, ctx: &egui::Context, folder: PathBuf) {
+        if self.opening.is_none() {
+            self.opening = Some(Pending::start(ctx, move || {
+                folder.is_dir() && open_folder(&folder)
+            }));
+        }
+    }
+
+    pub(super) fn poll_desktop(&mut self, ctx: &egui::Context) {
+        if let Some(result) = self.startup.as_ref().and_then(|job| job.poll(ctx)) {
+            self.startup = None;
+            match result {
+                Ok(startup) => self.loaded(startup, ctx),
+                Err(reason) => {
+                    self.folder = PathBuf::from("./Bear Torrent");
+                    self.notice = reason.into();
+                }
+            }
+        }
+        if let Some((kind, job)) = &self.picker {
+            if let Some(result) = job.poll(ctx) {
+                match result {
+                    Ok(Some(path)) => match kind {
+                        Pick::Torrent => self.source = path.display().to_string(),
+                        Pick::Folder => self.folder = path,
+                    },
+                    Ok(None) => {}
+                    Err(reason) => self.notice = reason.into(),
+                }
+                self.picker = None;
+            }
+        }
+        if let Some(result) = self.opening.as_ref().and_then(|job| job.poll(ctx)) {
+            self.opening = None;
+            if result != Ok(true) {
+                self.notice = "Could not open the folder.".into();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::window::tests::client;
+
+    async fn settle(c: &mut Client, ctx: &egui::Context) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while c.picker.is_some() || c.startup.is_some() {
+                c.poll_desktop(ctx);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn partial_startup_keeps_launch_and_handoff_links_and_reports_skipped_rows() {
+        let ctx = egui::Context::default();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("transfers");
+        let store = Store::new(dir.clone()).unwrap();
+        Item::fake(1, Phase::Paused, false)
+            .sync(Some(&store), true)
+            .unwrap();
+        store.flush().unwrap();
+        drop(store);
+        let invalid = dir.join("broken.json");
+        std::fs::write(&invalid, "{").unwrap();
+        let mut c = client(None, &["launch.torrent"]);
+        let data = tmp.path().to_owned();
+        c.startup = Some(Pending::start(&ctx, move || {
+            Startup::load(data.clone(), Some(data))
+        }));
+        c.open(vec!["next.torrent".into()]);
+        settle(&mut c, &ctx).await;
+        assert_eq!(c.folder, tmp.path());
+        assert_eq!(c.items.len(), 1);
+        assert!(c.list_warning().is_some());
+        assert_eq!(c.page, Page::Add);
+        assert_eq!(c.source, "launch.torrent");
+        c.next_link();
+        assert_eq!(c.source, "next.torrent");
+        assert!(invalid.is_file());
+    }
+
+    #[tokio::test]
+    async fn picker_cancel_keeps_input_and_new_selection_changes_only_its_field() {
+        let ctx = egui::Context::default();
+        let mut c = client(None, &["first.torrent"]);
+        c.picker = Some((Pick::Torrent, Pending::from_future(&ctx, async { None })));
+        settle(&mut c, &ctx).await;
+        assert_eq!(c.source, "first.torrent");
+        c.picker = Some((
+            Pick::Folder,
+            Pending::from_future(&ctx, async { Some("out".into()) }),
+        ));
+        settle(&mut c, &ctx).await;
+        assert_eq!(c.folder, PathBuf::from("out"));
+        assert_eq!(c.source, "first.torrent");
+        c.picker = Some((
+            Pick::Torrent,
+            Pending::from_future(&ctx, async { Some("second.torrent".into()) }),
+        ));
+        settle(&mut c, &ctx).await;
+        assert_eq!(c.folder, PathBuf::from("out"));
+        assert_eq!(c.source, "second.torrent");
+    }
+}
