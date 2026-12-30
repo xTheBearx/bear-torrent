@@ -1,4 +1,4 @@
-Bear Torrent @VERSION@ brings multiple downloads into one window, adds BitTorrent v2 support, and includes the 16 fixes from the desktop and transfer review.
+Bear Torrent @VERSION@ keeps the window responsive during slow work, tells you when something could not be saved or restored, and keeps a small local log for finding problems.
 
 **Downloads wait for a VPN by default.** If you want to use a different connection, open **Settings → Connect through** and select **Any network, even without a VPN**.
 
@@ -17,14 +17,15 @@ On macOS, open the disk image and drag Bear Torrent to Applications. On Linux, o
 
 [Installation and browser setup](https://github.com/xTheBearx/bear-torrent/blob/v@VERSION@/README.md#install) · [SHA-256 checksums][checksums]
 
-## What changed
+## What changed since 0.3.0
 
-- Sort and filter downloads, choose individual files, limit transfer speeds and receive desktop notifications. Set Bear Torrent as your default for magnet links and torrent files from Settings.
-- Bulk commands act on visible selections. Pausing a group skips files still being checked. A slow magnet lookup keeps the copy you already started.
-- Resume requests survive network interruptions. Retries use saved torrent details, and conflicts in excluded files no longer block the selected files.
-- The download list saves in the background and retries failed changes. Large lists take less work to refresh.
-- Hybrid torrent totals exclude padding. The percentage stays below 100% until the last byte, and quick failures still trigger notifications.
-- Browser links opened together reach the running window. Default-app settings refresh on return. This release also fixes macOS startup and Windows ZIP installation.
+- **Smoother window.** Opening the download list, choosing files and looking for network adapters no longer hold up the window.
+- **Safer closing.** Bear Torrent waits until the download list is saved. If saving fails, you can try again, return to the app or close without saving.
+- **Clearer problems.** Downloads that cannot be restored are named instead of silently missing, and error messages say more plainly what went wrong.
+- **A local log.** The Help menu can open a folder with a small diagnostics log. It holds only the kind of each error, never links, file names or addresses, and is not sent anywhere.
+- **Clearer instructions.** The README explains everyday use and how the app protects you from harmful torrents.
+
+Your settings and downloads from 0.3.0 are kept.
 
 Bear Torrent is distributed under the GNU GPL, version 3.
 
