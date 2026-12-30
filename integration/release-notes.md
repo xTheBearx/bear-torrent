@@ -1,4 +1,4 @@
-Bear Torrent @VERSION@ keeps the window responsive during slow work, tells you when something could not be saved or restored, and keeps a small local log for finding problems.
+Bear Torrent @VERSION@ signs its Windows files. The program itself is the same as 0.4.0.
 
 **Downloads wait for a VPN by default.** If you want to use a different connection, open **Settings → Connect through** and select **Any network, even without a VPN**.
 
@@ -17,15 +17,11 @@ On macOS, open the disk image and drag Bear Torrent to Applications. On Linux, o
 
 [Installation and browser setup](https://github.com/xTheBearx/bear-torrent/blob/v@VERSION@/README.md#install) · [SHA-256 checksums][checksums]
 
-## What changed since 0.3.0
+## What changed since 0.4.0
 
-- **Smoother window.** Opening the download list, choosing files and looking for network adapters no longer hold up the window.
-- **Safer closing.** Bear Torrent waits until the download list is saved. If saving fails, you can try again, return to the app or close without saving.
-- **Clearer problems.** Downloads that cannot be restored are named instead of silently missing, and error messages say more plainly what went wrong.
-- **A local log.** The Help menu can open a folder with a small diagnostics log. It holds only the kind of each error, never links, file names or addresses, and is not sent anywhere.
-- **Clearer instructions.** The README explains everyday use and how the app protects you from harmful torrents.
+- **Signed Windows files.** The program, the setup and the uninstaller now carry the signature of xTheBearx. Windows can still show a warning, because it is a personal certificate that your PC does not know.
 
-Your settings and downloads from 0.3.0 are kept.
+If you use Linux or a Mac, or 0.4.0 works for you on Windows, you do not need to update. Your settings and downloads are kept if you do. See the [0.4.0 notes](https://github.com/xTheBearx/bear-torrent/releases/tag/v0.4.0) for the latest changes to the program.
 
 Bear Torrent is distributed under the GNU GPL, version 3.
 
