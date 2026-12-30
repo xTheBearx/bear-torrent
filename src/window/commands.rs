@@ -1,6 +1,6 @@
 //! Command dispatch, selection and keyboard handling.
 
-use super::*;
+use super::{updates::Updates, *};
 
 /// Everything in the menus.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -34,6 +34,7 @@ pub(super) enum SystemAction {
     Help,
     About,
     Diagnostics,
+    Updates,
 }
 
 impl SystemAction {
@@ -152,9 +153,9 @@ impl Client {
             Command::Do(Ask::Show) if !list => Err("Its details are shown."),
             Command::Do(_) => self.offers().any,
             Command::Run => self.offers().run.2,
-            Command::System(SystemAction::Diagnostics)
-                if self.data_directory.is_none() =>
-            {
+            Command::System(
+                SystemAction::Diagnostics | SystemAction::Updates,
+            ) if self.data_directory.is_none() => {
                 Err("No data folder is available.")
             }
             Command::SelectAll | Command::Filter if !list => {
@@ -214,11 +215,19 @@ impl Client {
             SystemAction::Settings(page) => self.settings(page),
             SystemAction::Help => self.dialog = Dialog::Help,
             SystemAction::About => self.dialog = Dialog::About,
+            SystemAction::Updates => self.look_for_updates(ctx),
             SystemAction::Diagnostics => {
                 if let Some(folder) = self.data_directory.clone() {
                     self.show_folder(ctx, folder);
                 }
             }
+        }
+    }
+
+    fn look_for_updates(&mut self, ctx: &egui::Context) {
+        if let Some(data) = self.data_directory.clone() {
+            let updates = Updates::new(self.engine.clone(), data, ctx);
+            self.dialog = Dialog::Updates(Box::new(updates));
         }
     }
 

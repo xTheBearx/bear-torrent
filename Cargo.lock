@@ -250,6 +250,7 @@ name = "bear-torrent"
 version = "0.4.1"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "eframe",
  "libc",
  "librqbit",
@@ -258,6 +259,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "reqwest",
  "rfd",
  "rlimit",
  "serde",

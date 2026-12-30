@@ -283,7 +283,12 @@ fn verify_files(
             assert_eq!(got, None, "{name}");
         }
     }
-    // No temporary file or empty folder is left behind.
+    verify_nothing_left(dst, wanted);
+    Ok(())
+}
+
+/// No temporary file or empty folder is left behind.
+fn verify_nothing_left(dst: &Path, wanted: &[&str]) {
     // Wine shows the mark that a file came from the internet as another
     // file.
     let count = |dir: &Path| {
@@ -299,8 +304,7 @@ fn verify_files(
     assert_eq!(count(dst), 1);
     let deep = usize::from(wanted.contains(&"deep/d"));
     let shallow = wanted.len() - deep;
-    assert_eq!(count(&out), shallow + deep + 1);
-    Ok(())
+    assert_eq!(count(&dst.join("set")), shallow + deep + 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

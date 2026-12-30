@@ -38,6 +38,7 @@ mod state;
 mod status;
 #[cfg(test)]
 mod tests;
+mod updates;
 mod view;
 
 use crate::background::Pending;

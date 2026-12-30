@@ -16,6 +16,9 @@ pub(super) struct Startup {
 
 impl Startup {
     fn load(previous: PathBuf, data: Option<PathBuf>) -> Self {
+        if let Some(directory) = &data {
+            crate::update::clean_up(&directory.join(updates::FOLDER));
+        }
         let folder = if previous.is_dir() {
             previous
         } else {

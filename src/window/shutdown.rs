@@ -35,6 +35,24 @@ impl Client {
         false
     }
 
+    /// Close without asking, because the user just agreed to it, and start
+    /// the updated program afterwards.
+    pub(super) fn hand_over(
+        &mut self,
+        successor: crate::update::Successor,
+        ctx: &egui::Context,
+    ) {
+        crate::update::succeed(Some(successor));
+        self.closing = Closing::Agreed;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    pub(super) fn keep_open(&mut self) {
+        self.shutdown = Shutdown::Idle;
+        self.closing = Closing::No;
+        crate::update::succeed(None);
+    }
+
     fn begin_flush(&mut self, ctx: &egui::Context) {
         self.closing = Closing::No;
         self.update(true);
@@ -119,7 +137,7 @@ impl Client {
             if failed && ui.button("Retry").clicked() {
                 self.begin_flush(ui.ctx());
             } else if ui.button("Keep open").clicked() {
-                self.shutdown = Shutdown::Idle;
+                self.keep_open();
             } else if allow_discard
                 && ui.button("Close without saving").clicked()
             {

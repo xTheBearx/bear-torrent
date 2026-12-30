@@ -2,6 +2,7 @@
 ; Built by windows.sh.
 Unicode true
 !include MUI2.nsh
+!include FileFunc.nsh
 !include x64.nsh
 
 !define NAME "Bear Torrent"
@@ -43,6 +44,9 @@ VIAddVersionKey LegalCopyright "GNU General Public License, version 3"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE English
 
+; Given by the app when it updates itself. It opens again afterwards.
+Var update
+
 ; Windows refuses to delete a running program. Stop before changing anything else.
 !macro DeleteProgram
   ClearErrors
@@ -76,6 +80,12 @@ Function .onInit
   SetRegView 64
   ; Ignore a folder given with /D, for the reason above.
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Bear Torrent"
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $update 1
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit
@@ -83,6 +93,20 @@ Function un.onInit
 FunctionEnd
 
 Section "Install"
+  ; The app starts this just before it ends. It can take a moment.
+  ${If} $update == 1
+    StrCpy $1 120
+    ${Do}
+      ClearErrors
+      Delete "$INSTDIR\bear-torrent.exe"
+      ${IfNot} ${Errors}
+      ${OrIf} $1 == 0
+        ${Break}
+      ${EndIf}
+      IntOp $1 $1 - 1
+      Sleep 250
+    ${Loop}
+  ${EndIf}
   !insertmacro DeleteProgram
   SetOutPath "$INSTDIR"
   File "/oname=bear-torrent.exe" "${BINARY}"
@@ -131,6 +155,9 @@ Section "Install"
   SectionGetSize 0 $0
   WriteRegDWORD HKCU "${UNINSTALL}" "EstimatedSize" $0
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ${If} $update == 1
+    Exec '"$INSTDIR\bear-torrent.exe"'
+  ${EndIf}
 SectionEnd
 
 ; Downloads and settings are kept.
