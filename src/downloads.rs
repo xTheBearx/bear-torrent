@@ -165,16 +165,6 @@ mod tests {
         // Equal ones keep their order.
         table.cycle_sort(Column::Name);
         assert_eq!(ids(&table), [4, 3, 2, 1]);
-        let (mut small, mut large) = (items[0].progress(), items[0].progress());
-        (small.total, large.total) = (1, 2);
-        let mut rows = [(2, large), (1, small)];
-        sort_rows(&mut rows, Column::Size, Direction::Ascending);
-        assert_eq!(rows[0].0, 1);
-        let [(_, small), (_, large)] = &mut rows;
-        small.activity = Activity::Finding;
-        large.activity = Activity::Downloading;
-        (small.bytes, large.bytes) = (1, 0);
-        assert_eq!(compare_done(small, large), Ordering::Less);
         table.cycle_sort(Column::Name);
         assert!(matches!(
             table.sort,
@@ -188,6 +178,21 @@ mod tests {
         assert!(ids(&table).is_empty());
         table.select_all(&items);
         assert!(table.selected.is_empty());
+    }
+
+    #[test]
+    fn numeric_sort_orders_sizes_and_unknown_progress() {
+        let item = Item::fake(1, Phase::Active, false);
+        let (mut small, mut large) = (item.progress(), item.progress());
+        (small.total, large.total) = (1, 2);
+        let mut rows = [(2, large), (1, small)];
+        sort_rows(&mut rows, Column::Size, Direction::Ascending);
+        assert_eq!(rows[0].0, 1);
+        let [(_, small), (_, large)] = &mut rows;
+        small.activity = Activity::Finding;
+        large.activity = Activity::Downloading;
+        (small.bytes, large.bytes) = (1, 0);
+        assert_eq!(compare_done(small, large), Ordering::Less);
     }
 
     #[test]

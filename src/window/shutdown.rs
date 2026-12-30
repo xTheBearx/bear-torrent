@@ -74,6 +74,60 @@ impl Client {
         }
     }
 
+    fn pending_desktop(&mut self, ui: &mut egui::Ui) {
+        if self.startup.is_some() {
+            ui.label("Opening the download list…");
+        } else {
+            ui.label("Waiting for the file chooser…");
+            if ui.button("Return to Bear Torrent").clicked() {
+                self.picker = None;
+            }
+        }
+    }
+
+    fn saving_status(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(24.);
+        let allow_discard = match &self.shutdown {
+            Shutdown::Idle => {
+                self.pending_desktop(ui);
+                return;
+            }
+            Shutdown::Allowed => return,
+            Shutdown::Saving { started, .. } => {
+                ui.label("Saving the download list…");
+                started.elapsed() >= Duration::from_secs(5)
+            }
+            Shutdown::Failed(message) => {
+                ui.label(bold("Could not save the download list.", BODY));
+                ui.label(message);
+                true
+            }
+        };
+        self.close_actions(ui, allow_discard);
+    }
+
+    fn close_actions(&mut self, ui: &mut egui::Ui, allow_discard: bool) {
+        if allow_discard {
+            ui.label(
+                "If you close now, recent changes to the download list \
+                     may be lost.",
+            );
+        }
+        ui.add_space(8.);
+        ui.horizontal_wrapped(|ui| {
+            let failed = matches!(self.shutdown, Shutdown::Failed(_));
+            if failed && ui.button("Retry").clicked() {
+                self.begin_flush(ui.ctx());
+            } else if ui.button("Keep open").clicked() {
+                self.shutdown = Shutdown::Idle;
+            } else if allow_discard
+                && ui.button("Close without saving").clicked()
+            {
+                self.finish_close(ui.ctx());
+            }
+        });
+    }
+
     /// Keep drawing while waiting and prevent edits to a list being restored or
     /// flushed.
     pub(super) fn show_blocking_status(&mut self, ui: &mut egui::Ui) -> bool {
@@ -84,49 +138,7 @@ impl Client {
             return false;
         }
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.add_space(24.);
-            let allow_discard = match &self.shutdown {
-                Shutdown::Idle => {
-                    if self.startup.is_some() {
-                        ui.label("Opening the download list…");
-                    } else {
-                        ui.label("Waiting for the file chooser…");
-                        if ui.button("Return to Bear Torrent").clicked() {
-                            self.picker = None;
-                        }
-                    }
-                    return;
-                }
-                Shutdown::Allowed => return,
-                Shutdown::Saving { started, .. } => {
-                    ui.label("Saving the download list…");
-                    started.elapsed() >= Duration::from_secs(5)
-                }
-                Shutdown::Failed(message) => {
-                    ui.label(bold("Could not save the download list.", BODY));
-                    ui.label(message);
-                    true
-                }
-            };
-            if allow_discard {
-                ui.label(
-                    "If you close now, recent changes to the download list \
-                     may be lost.",
-                );
-            }
-            ui.add_space(8.);
-            ui.horizontal_wrapped(|ui| {
-                let failed = matches!(self.shutdown, Shutdown::Failed(_));
-                if failed && ui.button("Retry").clicked() {
-                    self.begin_flush(ui.ctx());
-                } else if ui.button("Keep open").clicked() {
-                    self.shutdown = Shutdown::Idle;
-                } else if allow_discard
-                    && ui.button("Close without saving").clicked()
-                {
-                    self.finish_close(ui.ctx());
-                }
-            });
+            self.saving_status(ui);
         });
         self.close_question(ui.ctx());
         true

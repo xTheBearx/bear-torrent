@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod menus;
 pub(super) fn review_block(
     choice: &crate::transfer::Choice,
     most: Option<usize>,
@@ -21,107 +22,6 @@ pub(super) fn review_block(
 }
 
 impl Client {
-    fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        let mut chosen = None;
-        let mut row =
-            |ui: &mut egui::Ui, command: Command, name: &str, on: bool| {
-                let keys = command.keys();
-                let keys = keys.map(|k| ui.ctx().format_shortcut(&k));
-                let can = self.can(command).is_ok();
-                if menu_row(ui, can, on, name, &keys.unwrap_or_default()) {
-                    chosen = Some(command);
-                }
-            };
-        egui::MenuBar::new().ui(ui, |ui| {
-            let p = colors(ui);
-            ui.spacing_mut().item_spacing.x = 0.;
-            ui.spacing_mut().button_padding = egui::vec2(8., 3.);
-            let w = &mut ui.visuals_mut().widgets;
-            for state in [&mut w.hovered, &mut w.active, &mut w.open] {
-                state.weak_bg_fill = p.selection;
-                state.fg_stroke.color = p.on_selection;
-                state.corner_radius = egui::CornerRadius::ZERO;
-            }
-            menu(ui, "File", |ui| {
-                row(ui, Command::OpenFile, "Open torrent file…", false);
-                row(ui, Command::AddLink, "Add magnet link…", false);
-                menu_line(ui);
-                row(ui, Command::Quit, "Quit", false);
-            });
-            menu(ui, "Download", |ui| {
-                row(ui, Command::Do(Ask::Show), "Show details", false);
-                row(ui, Command::Run, self.offers().run.1, false);
-                row(ui, Command::Do(Ask::OpenFolder), "Open folder", false);
-                row(ui, Command::Do(Ask::Remove), "Remove from list", false);
-                menu_line(ui);
-                row(ui, Command::SelectAll, "Select all", false);
-                row(ui, Command::Filter, "Filter", false);
-            });
-            menu(ui, "View", |ui| {
-                row(ui, Command::Back, "Back", false);
-                row(
-                    ui,
-                    Command::Downloads,
-                    "Downloads",
-                    self.page == Page::List,
-                );
-                row(ui, Command::Add, "Add torrent", self.page == Page::Add);
-                menu_line(ui);
-                for (theme, name) in [
-                    (ThemePreference::System, "Follow system theme"),
-                    (ThemePreference::Light, "Light"),
-                    (ThemePreference::Dark, "Dark"),
-                ] {
-                    row(ui, Command::Theme(theme), name, self.theme == theme);
-                }
-                menu_line(ui);
-                row(ui, Command::Larger, "Larger", false);
-                row(ui, Command::Smaller, "Smaller", false);
-                let normal = ui.ctx().zoom_factor() == 1.;
-                row(ui, Command::Normal, "100 %", normal);
-            });
-            menu(ui, "Settings", |ui| {
-                let page = settings::Page::Network;
-                row(ui, Command::Settings(page), "Settings…", false);
-                let page = settings::Page::DefaultApp;
-                row(ui, Command::Settings(page), "Default torrent app…", false);
-            });
-            menu(ui, "Help", |ui| {
-                row(ui, Command::Help, "How to use Bear Torrent", false);
-                row(ui, Command::Diagnostics, "Open diagnostics folder", false);
-                row(ui, Command::About, "About Bear Torrent", false);
-            });
-        });
-        if let Some(command) = chosen {
-            self.run(command, ui.ctx());
-        }
-    }
-
-    fn views_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.;
-            let back = Command::Back;
-            let can = self.can(back).is_ok();
-            let keys = ui.ctx().format_shortcut(&back.keys().unwrap());
-            if icon_button(ui, can, Icon::Back, &format!("Back ({keys})"))
-                .clicked()
-            {
-                self.run(back, ui.ctx());
-            }
-            let list = match self.items.len() {
-                0 => "Downloads".into(),
-                n => format!("Downloads ({n})"),
-            };
-            let here = matches!(self.page, Page::List | Page::Item(_));
-            if view(ui, Icon::Downloads, &list, here).clicked() {
-                self.page = Page::List;
-            }
-            if view(ui, Icon::Add, "Add torrent", !here).clicked() && here {
-                self.run(Command::Add, ui.ctx());
-            }
-        });
-    }
-
     /// A command in the bar of a page. Its tooltip says why it cannot be used.
     fn command(&mut self, ui: &mut egui::Ui, command: Command, name: &str) {
         let can = self.can(command);
@@ -167,20 +67,28 @@ impl Client {
         }
     }
 
+    fn begin_button(
+        ui: &mut egui::Ui,
+        item: &Item,
+        plan: &crate::transfer::Review,
+    ) -> bool {
+        let choice = plan.choice(&item.skipped);
+        let existing = choice.existing > 0;
+        let why = review_block(&choice, plan.most, item.overwrite);
+        let text = if existing {
+            "Resume download"
+        } else {
+            "Start download"
+        };
+        let button = main_button(ui, why.is_none(), text);
+        button.on_disabled_hover_text(why.unwrap_or("")).clicked()
+    }
+
     fn review_buttons(&mut self, ui: &mut egui::Ui, id: u64) {
         let Some(item) = self.item(id) else { return };
         let p = item.progress();
         if let (Phase::Review, Some(plan)) = (p.phase(), &p.review) {
-            let choice = plan.choice(&item.skipped);
-            let existing = choice.existing > 0;
-            let why = review_block(&choice, plan.most, item.overwrite);
-            let text = if existing {
-                "Resume download"
-            } else {
-                "Start download"
-            };
-            let button = main_button(ui, why.is_none(), text);
-            if button.on_disabled_hover_text(why.unwrap_or("")).clicked() {
+            if Self::begin_button(ui, item, plan) {
                 if let Some(task) = &item.task {
                     let _ =
                         task.commands.send(Action::Begin(item.skipped.clone()));
@@ -203,11 +111,7 @@ impl Client {
         }
     }
 
-    pub fn window(&mut self, ui: &mut egui::Ui) {
-        if self.show_blocking_status(ui) {
-            return;
-        }
-        let c = colors(ui);
+    fn dropped_files(&mut self, ui: &egui::Ui) {
         let dropped: Vec<_> = ui.ctx().input(|i| {
             let files = i.raw.dropped_files.iter();
             files.map(|f| f.path().display().to_string()).collect()
@@ -218,13 +122,10 @@ impl Client {
             }
             self.open(dropped);
         }
-        let before = self.page;
-        self.shortcuts(ui);
-        if let Page::Item(id) = self.page {
-            if self.item(id).is_none() {
-                self.page = Page::List;
-            }
-        }
+    }
+
+    fn bars(&mut self, ui: &mut egui::Ui) {
+        let c = colors(ui);
         egui::Panel::top("menus")
             .exact_size(MENU_BAR)
             .frame(bar(c.chrome).inner_margin(egui::Margin::symmetric(4, 0)))
@@ -244,6 +145,10 @@ impl Client {
                     ui.horizontal_centered(|ui| self.page_bar(ui));
                 });
         }
+    }
+
+    fn page_content(&mut self, ui: &mut egui::Ui) {
+        let c = colors(ui);
         let page = self.page;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(c.window).inner_margin(8))
@@ -268,6 +173,22 @@ impl Client {
                         _ => self.form(ui),
                     });
             });
+    }
+
+    pub fn window(&mut self, ui: &mut egui::Ui) {
+        if self.show_blocking_status(ui) {
+            return;
+        }
+        self.dropped_files(ui);
+        let before = self.page;
+        self.shortcuts(ui);
+        if let Page::Item(id) = self.page {
+            if self.item(id).is_none() {
+                self.page = Page::List;
+            }
+        }
+        self.bars(ui);
+        self.page_content(ui);
         if self.page != before {
             self.notice.clear();
         }
@@ -300,7 +221,12 @@ impl Client {
             _ => return,
         };
         if note(ui, Tone::Warning, &text, Some("Network settings…")) {
-            self.run(Command::Settings(settings::Page::Network), ui.ctx());
+            self.run(
+                Command::System(SystemAction::Settings(
+                    settings::Page::Network,
+                )),
+                ui.ctx(),
+            );
         }
     }
 
@@ -328,42 +254,44 @@ impl Client {
                 ui,
                 plan,
                 &item.job.folder,
-                &mut item.overwrite,
-                &mut item.skipped,
+                (&mut item.overwrite, &mut item.skipped),
             ),
         }
     }
+}
+// The labels in one column, and the buttons at the end of their rows.
+fn form_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    text: &str,
+    add: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let size = egui::vec2(ui.available_width(), FIELD);
+    let left = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, left, |ui| {
+        let words = egui::vec2(60., FIELD);
+        ui.allocate_ui_with_layout(words, left, |ui| {
+            ui.set_width(60.);
+            ui.label(label);
+        });
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        ui.with_layout(right, |ui| {
+            let button =
+                egui::Button::new(text).min_size(egui::vec2(76., FIELD));
+            let clicked = ui.add(button).clicked();
+            ui.with_layout(left, add);
+            clicked
+        })
+        .inner
+    })
+    .inner
+}
 
-    /// The page for a new torrent.
-    fn form(&mut self, ui: &mut egui::Ui) {
+impl Client {
+    fn source_field(&mut self, ui: &mut egui::Ui) -> bool {
         let id = egui::Id::unique("source");
         let mut submit = false;
-        // The labels in one column, and the buttons at the end of their rows.
-        let row = |ui: &mut egui::Ui,
-                   label: &str,
-                   text: &str,
-                   add: &mut dyn FnMut(&mut egui::Ui)| {
-            let size = egui::vec2(ui.available_width(), FIELD);
-            let left = egui::Layout::left_to_right(egui::Align::Center);
-            ui.allocate_ui_with_layout(size, left, |ui| {
-                let words = egui::vec2(60., FIELD);
-                ui.allocate_ui_with_layout(words, left, |ui| {
-                    ui.set_width(60.);
-                    ui.label(label);
-                });
-                let right = egui::Layout::right_to_left(egui::Align::Center);
-                ui.with_layout(right, |ui| {
-                    let button = egui::Button::new(text)
-                        .min_size(egui::vec2(76., FIELD));
-                    let clicked = ui.add(button).clicked();
-                    ui.with_layout(left, add);
-                    clicked
-                })
-                .inner
-            })
-            .inner
-        };
-        let browse = row(ui, "Torrent", "Browse…", &mut |ui| {
+        let browse = form_row(ui, "Torrent", "Browse…", |ui| {
             let edit = egui::TextEdit::singleline(&mut self.source)
                 .font(egui::TextStyle::Monospace)
                 .hint_text("magnet:?xt=…")
@@ -378,6 +306,12 @@ impl Client {
         if browse {
             self.pick(ui.ctx(), Pick::Torrent);
         }
+        submit
+    }
+
+    /// The page for a new torrent.
+    fn form(&mut self, ui: &mut egui::Ui) {
+        let submit = self.source_field(ui);
         ui.horizontal(|ui| {
             ui.add_space(60. + GAP);
             let hint =
@@ -385,7 +319,7 @@ impl Client {
                  on this window.";
             ui.add(egui::Label::new(egui::RichText::new(hint).weak()).wrap());
         });
-        if row(ui, "Save to", "Change…", &mut |ui| {
+        if form_row(ui, "Save to", "Change…", |ui| {
             path_label(ui, &self.folder)
         }) {
             self.pick(ui.ctx(), Pick::Folder);
@@ -397,6 +331,10 @@ impl Client {
                 self.seed = !self.seed;
             }
         });
+        self.submit_buttons(ui, submit);
+    }
+
+    fn submit_buttons(&mut self, ui: &mut egui::Ui, mut submit: bool) {
         ui.add_space(GAP);
         ui.horizontal(|ui| {
             ui.add_space(60. + GAP);

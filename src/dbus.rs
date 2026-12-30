@@ -157,12 +157,7 @@ fn session_bus() -> Result<UnixStream> {
     bus.context("no session bus")
 }
 
-fn send(
-    mut bus: UnixStream,
-    title: &str,
-    body: &str,
-    icon: &str,
-) -> Result<()> {
+fn connect(bus: &mut UnixStream) -> Result<()> {
     bus.set_read_timeout(Some(PATIENCE))?;
     bus.set_write_timeout(Some(PATIENCE))?;
     // Log in with the number of the user, in hexadecimal text. The bus checks
@@ -186,13 +181,10 @@ fn send(
         method: "Hello",
     };
     bus.write_all(&call(1, &hello, "", Bytes::default()))?;
-    answer(&mut bus)?;
+    answer(bus)
+}
 
-    let notify = Target {
-        service: "org.freedesktop.Notifications",
-        path: "/org/freedesktop/Notifications",
-        method: "Notify",
-    };
+fn notification(title: &str, body: &str, icon: &str) -> Bytes {
     let mut args = Bytes::default();
     args.text("Bear Torrent");
     args.number(0); // Replaces no other.
@@ -209,6 +201,22 @@ fn send(
     args.align(8);
     args.0.extend(hint.0);
     args.number(-1i32 as u32); // The desktop decides how long.
+    args
+}
+
+fn send(
+    mut bus: UnixStream,
+    title: &str,
+    body: &str,
+    icon: &str,
+) -> Result<()> {
+    connect(&mut bus)?;
+    let args = notification(title, body, icon);
+    let notify = Target {
+        service: "org.freedesktop.Notifications",
+        path: "/org/freedesktop/Notifications",
+        method: "Notify",
+    };
     bus.write_all(&call(2, &notify, "susssasa{sv}i", args))?;
     answer(&mut bus)
 }

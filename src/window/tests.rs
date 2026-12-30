@@ -84,8 +84,12 @@ async fn every_page_and_state_can_be_shown() {
         assert_eq!(client.page, page);
     }
     use settings::Page::{DefaultApp, Look, Network, Speed};
-    let pages = [Network, Speed, DefaultApp, Look].map(Command::Settings);
-    for command in pages.into_iter().chain([Command::Help, Command::About]) {
+    let pages = [Network, Speed, DefaultApp, Look]
+        .map(|page| Command::System(SystemAction::Settings(page)));
+    for command in pages.into_iter().chain([
+        Command::System(SystemAction::Help),
+        Command::System(SystemAction::About),
+    ]) {
         client.run(command, &egui::Context::default());
         draw(&mut client);
         assert!(!matches!(client.dialog, Dialog::None));

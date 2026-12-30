@@ -7,9 +7,10 @@ mod progress;
 
 use crate::engine::Engine;
 use anyhow::Result;
-use execution::{run_cached, End};
+use execution::{End, Worker};
+
 pub use failure::Failure;
-pub use preparation::{Choice, Review};
+pub use preparation::{Choice, Review, ReviewFile};
 pub use progress::{Activity, Phase, Progress, Rates};
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Instant};
 use tokio::sync::{mpsc, watch};
@@ -80,14 +81,8 @@ pub fn start(
     start_cached(engine, job, None, tell)
 }
 
-pub fn start_cached(
-    engine: &Engine,
-    job: Job,
-    cached: Option<Arc<Torrent>>,
-    tell: impl FnOnce(News) + Send + 'static,
-) -> Transfer {
-    let (commands, rx) = mpsc::unbounded_channel();
-    let (tx, progress) = watch::channel(Progress {
+fn initial_progress(job: &Job) -> Progress {
+    Progress {
         started: job.accepted.is_some(),
         activity: if job.accepted.is_some() {
             Activity::Starting { paused: false }
@@ -95,13 +90,23 @@ pub fn start_cached(
             Activity::Finding
         },
         ..Default::default()
-    });
+    }
+}
+
+pub fn start_cached(
+    engine: &Engine,
+    job: Job,
+    cached: Option<Arc<Torrent>>,
+    tell: impl FnOnce(News) + Send + 'static,
+) -> Transfer {
+    let (commands, rx) = mpsc::unbounded_channel();
+    let (tx, progress) = watch::channel(initial_progress(&job));
     tokio::spawn(report(progress.clone(), tell));
     let engine = engine.clone();
     tokio::spawn(async move {
         let updates = tx.clone();
         let work = tokio::spawn(async move {
-            run_cached(&engine, job, cached, rx, &updates).await
+            Worker::new(&engine, job, rx, &updates).run(cached).await
         });
         // Retain the JoinError so a worker failure has a distinct diagnosis.
         finish(&tx, work.await.unwrap_or_else(|e| Err(e.into())));
@@ -181,7 +186,7 @@ async fn run(
     rx: mpsc::UnboundedReceiver<Action>,
     tx: &watch::Sender<Progress>,
 ) -> Result<End> {
-    run_cached(engine, job, None, rx, tx).await
+    Worker::new(engine, job, rx, tx).run(None).await
 }
 
 #[cfg(test)]

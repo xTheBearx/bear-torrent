@@ -82,7 +82,7 @@ mod tests {
         let mut output = ctx.run_ui(Default::default(), |ui| {
             options(ui, "empty", &mut value, &[]);
             let label = ui.label("Unavailable");
-            drop_down(ui, &label, 100., &mut value, &[], i32::to_string);
+            drop_down(ui, (&label, 100.), &mut value, (&[], i32::to_string));
             assert_eq!(dialog_buttons(ui, &[]), None);
         });
         output.textures_delta.clear();

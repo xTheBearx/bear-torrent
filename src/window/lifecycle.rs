@@ -47,33 +47,42 @@ impl Client {
             Some(Pending::start(ctx, move || Startup::load(previous, data)));
     }
 
+    fn restore_items(
+        &mut self,
+        store: Store,
+        restored: Restored,
+        ctx: &egui::Context,
+    ) {
+        self.store = Some(store);
+        self.items = restored.items;
+        if let Some(error) = restored.first_error {
+            self.restore_warning = Some(format!(
+                "Could not restore {} saved {}. {}",
+                restored.skipped,
+                if restored.skipped == 1 {
+                    "transfer"
+                } else {
+                    "transfers"
+                },
+                safety::clean(&format!("{error:#}"))
+            ));
+        }
+        // A link from launch or another window takes precedence over
+        // the list.
+        if !self.items.is_empty()
+            && self.source.is_empty()
+            && self.page == Page::Add
+        {
+            self.page = Page::List;
+        }
+        self.go_on(ctx);
+    }
+
     fn loaded(&mut self, startup: Startup, ctx: &egui::Context) {
         self.folder = startup.folder;
         match startup.storage {
             Ok(Some((store, restored))) => {
-                self.store = Some(store);
-                self.items = restored.items;
-                if let Some(error) = restored.first_error {
-                    self.restore_warning = Some(format!(
-                        "Could not restore {} saved {}. {}",
-                        restored.skipped,
-                        if restored.skipped == 1 {
-                            "transfer"
-                        } else {
-                            "transfers"
-                        },
-                        safety::clean(&format!("{error:#}"))
-                    ));
-                }
-                // A link from launch or another window takes precedence over
-                // the list.
-                if !self.items.is_empty()
-                    && self.source.is_empty()
-                    && self.page == Page::Add
-                {
-                    self.page = Page::List;
-                }
-                self.go_on(ctx);
+                self.restore_items(store, restored, ctx);
             }
             Err(error) => {
                 diagnostics::error("open download list", &error);
@@ -121,6 +130,24 @@ impl Client {
         }
     }
 
+    fn poll_picker(&mut self, ctx: &egui::Context) {
+        let Some((kind, job)) = &self.picker else {
+            return;
+        };
+        let Some(result) = job.poll(ctx) else {
+            return;
+        };
+        match result {
+            Ok(Some(path)) => match kind {
+                Pick::Torrent => self.source = path.display().to_string(),
+                Pick::Folder => self.folder = path,
+            },
+            Ok(None) => {}
+            Err(reason) => self.notice = reason.into(),
+        }
+        self.picker = None;
+    }
+
     pub(super) fn poll_desktop(&mut self, ctx: &egui::Context) {
         if let Some(result) =
             self.startup.as_ref().and_then(|job| job.poll(ctx))
@@ -134,21 +161,7 @@ impl Client {
                 }
             }
         }
-        if let Some((kind, job)) = &self.picker {
-            if let Some(result) = job.poll(ctx) {
-                match result {
-                    Ok(Some(path)) => match kind {
-                        Pick::Torrent => {
-                            self.source = path.display().to_string()
-                        }
-                        Pick::Folder => self.folder = path,
-                    },
-                    Ok(None) => {}
-                    Err(reason) => self.notice = reason.into(),
-                }
-                self.picker = None;
-            }
-        }
+        self.poll_picker(ctx);
         if let Some(result) =
             self.opening.as_ref().and_then(|job| job.poll(ctx))
         {

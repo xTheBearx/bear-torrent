@@ -50,6 +50,17 @@ impl Scraps {
     }
 }
 
+fn boundary_pieces(files: &FileInfos, chosen: &HashSet<usize>) -> HashSet<u32> {
+    let mut pieces = HashSet::new();
+    let real = |i: &usize| !files[*i].attrs.padding && files[*i].len > 0;
+    for i in chosen.iter().filter(|i| real(i)) {
+        // Only the ends can be shared with another file.
+        pieces.insert(files[*i].piece_range.start);
+        pieces.insert(files[*i].piece_range.end - 1);
+    }
+    pieces
+}
+
 /// Find the scraps that chosen pieces leave in other files, and their total
 /// size.
 fn scraps(
@@ -57,15 +68,10 @@ fn scraps(
     chosen: &HashSet<usize>,
     piece_len: u64,
 ) -> (HashMap<usize, Scraps>, u64) {
-    let mut pieces = HashSet::new();
+    let pieces = boundary_pieces(files, chosen);
     let mut found = HashMap::new();
     let mut at = 0;
     let real = |i: &usize| !files[*i].attrs.padding && files[*i].len > 0;
-    for i in chosen.iter().filter(|i| real(i)) {
-        // Only the ends can be shared with another file.
-        pieces.insert(files[*i].piece_range.start);
-        pieces.insert(files[*i].piece_range.end - 1);
-    }
     for i in (0..files.len()).filter(|i| real(i) && !chosen.contains(i)) {
         let f = &files[i];
         let (first, last) = (f.piece_range.start, f.piece_range.end - 1);
@@ -132,6 +138,21 @@ impl PartialStorage {
             .place(offset, len)?;
         Ok((self.spare.as_ref().context("no temporary file")?, at))
     }
+
+    fn chosen_files(&self, metadata: &TorrentMetadata) -> TorrentMetadata {
+        // The engine's own storage leaves padding files alone, so call the
+        // others that.
+        let mut file_infos = metadata.file_infos.clone();
+        for (i, file) in file_infos.iter_mut().enumerate() {
+            file.attrs.padding |= !self.options.chosen.contains(&i);
+        }
+        TorrentMetadata {
+            info: metadata.info.clone(),
+            torrent_bytes: metadata.torrent_bytes.clone(),
+            info_bytes: metadata.info_bytes.clone(),
+            file_infos,
+        }
+    }
 }
 
 impl TorrentStorage for PartialStorage {
@@ -140,18 +161,7 @@ impl TorrentStorage for PartialStorage {
         shared: &ManagedTorrentShared,
         metadata: &TorrentMetadata,
     ) -> Result<()> {
-        // The engine's own storage leaves padding files alone, so call the
-        // others that.
-        let mut file_infos = metadata.file_infos.clone();
-        for (i, file) in file_infos.iter_mut().enumerate() {
-            file.attrs.padding |= !self.options.chosen.contains(&i);
-        }
-        let chosen = TorrentMetadata {
-            info: metadata.info.clone(),
-            torrent_bytes: metadata.torrent_bytes.clone(),
-            info_bytes: metadata.info_bytes.clone(),
-            file_infos,
-        };
+        let chosen = self.chosen_files(metadata);
         self.files.init(shared, &chosen)?;
         let piece_len = metadata.info.lengths().default_piece_length();
         let (found, size) = scraps(

@@ -26,16 +26,21 @@ pub struct Offers {
     pub any: Result<(), &'static str>,
 }
 
+#[derive(Default)]
+struct Selection {
+    any: bool,
+    active: bool,
+    resume: bool,
+    failed: bool,
+}
+
 impl Offers {
     pub fn new<'a>(items: impl Iterator<Item = &'a Item>) -> Self {
         // Prefer a pause if at least one running download can pause. Do not
         // retain complete progress snapshots for a large selection.
-        let mut any = false;
-        let mut active = false;
-        let mut resume = false;
-        let mut failed = false;
+        let mut phases = Selection::default();
         for item in items {
-            any = true;
+            phases.any = true;
             let progress = item.progress();
             if can_pause(&progress) {
                 return Self {
@@ -44,30 +49,34 @@ impl Offers {
                 };
             }
             match progress.phase() {
-                Phase::Active => active = true,
-                Phase::Paused | Phase::Stopped => resume = true,
-                Phase::Failed => failed = true,
+                Phase::Active => phases.active = true,
+                Phase::Paused | Phase::Stopped => phases.resume = true,
+                Phase::Failed => phases.failed = true,
                 Phase::Complete | Phase::Finding | Phase::Review => {}
             }
         }
-        let run = if active {
+        Self::from_phases(phases)
+    }
+
+    fn from_phases(phases: Selection) -> Self {
+        let run = if phases.active {
             (
                 Ask::Pause,
                 "Pause",
                 Err("No selected download is ready to pause."),
             )
-        } else if resume {
+        } else if phases.resume {
             (Ask::Resume, "Resume", Ok(()))
-        } else if failed {
+        } else if phases.failed {
             (Ask::Resume, "Try again", Ok(()))
-        } else if !any {
+        } else if !phases.any {
             (Ask::Pause, "Pause", Err("Select a download first."))
         } else {
             (Ask::Pause, "Pause", Err("There is nothing to pause."))
         };
         Self {
             run,
-            any: any.then_some(()).ok_or("Select a download first."),
+            any: phases.any.then_some(()).ok_or("Select a download first."),
         }
     }
 }

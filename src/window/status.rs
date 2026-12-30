@@ -2,7 +2,7 @@
 
 use super::*;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Signal {
     Ordinary,
     Vpn,
@@ -16,6 +16,24 @@ struct NetworkStatus {
 }
 
 impl NetworkStatus {
+    fn missing(name: Option<&str>) -> Self {
+        match name {
+            None => Self {
+                message: "Waiting for a VPN. Nothing connects.".into(),
+                label: "⚠ VPN off",
+                signal: Signal::Offline,
+            },
+            Some(name) => Self {
+                message: format!(
+                    "Waiting for “{}”. Nothing connects.",
+                    safety::clean(name)
+                ),
+                label: "⚠ Not connected",
+                signal: Signal::Offline,
+            },
+        }
+    }
+
     // Read one snapshot so a reconnect cannot mix a label and warning.
     fn new(network: &Network) -> Self {
         match network {
@@ -34,39 +52,55 @@ impl NetworkStatus {
                 label: if a.vpn { "✓ VPN on" } else { "One network" },
                 signal: if a.vpn { Signal::Vpn } else { Signal::Ordinary },
             },
-            Network::Missing(None) => Self {
-                message: "Waiting for a VPN. Nothing connects.".into(),
-                label: "⚠ VPN off",
-                signal: Signal::Offline,
-            },
-            Network::Missing(Some(name)) => Self {
-                message: format!(
-                    "Waiting for “{}”. Nothing connects.",
-                    safety::clean(name)
-                ),
-                label: "⚠ Not connected",
-                signal: Signal::Offline,
-            },
+            Network::Missing(name) => Self::missing(name.as_deref()),
         }
     }
+
+    fn button(&self, ui: &mut egui::Ui) -> Option<Command> {
+        let c = colors(ui);
+        let settings =
+            Command::System(SystemAction::Settings(settings::Page::Network));
+        let network = match self.signal {
+            Signal::Offline => alarm(ui, self.label, c.warn),
+            signal => {
+                let color = if signal == Signal::Vpn {
+                    c.pass
+                } else {
+                    c.text
+                };
+                let fact = RichText::new(self.label).color(color);
+                crate::controls::fact(ui, fact)
+            }
+        };
+        network
+            .on_hover_text("What downloads may connect through")
+            .clicked()
+            .then_some(settings)
+    }
+}
+
+fn reset_zoom(ui: &mut egui::Ui) -> Option<Command> {
+    let zoom = ui.ctx().zoom_factor();
+    if zoom != 1. {
+        let text = format!("{:.0} %", zoom * 100.);
+        let zoom = crate::controls::fact(ui, text.into());
+        if zoom.on_hover_text("Back to 100 %").clicked() {
+            return Some(Command::Appearance(Appearance::Normal));
+        }
+    }
+    None
 }
 
 impl Client {
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
         let c = colors(ui);
-        let shown = match self.page {
-            Page::Item(id) => self.item(id).and_then(|i| i.progress().rates),
-            _ => None,
-        };
-        let status = NetworkStatus::new(&self.engine.network().borrow());
-        let text = shown.map_or(status.message, |r| r.to_string());
-        let first = |phase| {
-            let mut found =
-                self.items.iter().filter(|i| i.progress().phase() == phase);
-            let first = found.next()?.id;
-            Some((first, 1 + found.count()))
-        };
-        let (failed, review) = (first(Phase::Failed), first(Phase::Review));
+        let mut status = NetworkStatus::new(&self.engine.network().borrow());
+        if let Page::Item(id) = self.page {
+            if let Some(rates) = self.item(id).and_then(|i| i.progress().rates)
+            {
+                status.message = rates.to_string();
+            }
+        }
         let mut chosen = None;
         egui::Panel::bottom("status")
             .exact_size(STATUS_BAR)
@@ -74,64 +108,49 @@ impl Client {
             .show(ui, |ui| {
                 let right = egui::Layout::right_to_left(egui::Align::Center);
                 ui.with_layout(right, |ui| {
-                    let settings = Command::Settings(settings::Page::Network);
-                    let network = match status.signal {
-                        Signal::Offline => alarm(ui, status.label, c.warn),
-                        signal => {
-                            let color = if signal == Signal::Vpn {
-                                c.pass
-                            } else {
-                                c.text
-                            };
-                            let fact = RichText::new(status.label).color(color);
-                            crate::controls::fact(ui, fact)
-                        }
-                    };
-                    if network
-                        .on_hover_text("What downloads may connect through")
-                        .clicked()
-                    {
-                        chosen = Some(settings);
-                    }
-                    for (found, text, fill) in [
-                        (failed, "✕ failed", c.fail),
-                        (review, "⚠ to review", c.warn),
-                    ] {
-                        let Some((id, n)) = found else { continue };
-                        // Its own page says it already.
-                        if self.page == Page::Item(id) {
-                            continue;
-                        }
-                        let (sign, word) = text.split_once(' ').unwrap();
-                        let text = format!("{sign} {n} {word}");
-                        if alarm(ui, &text, fill)
-                            .on_hover_text("Show it")
-                            .clicked()
-                        {
-                            self.table.select(id);
-                            self.page = Page::Item(id);
-                        }
-                    }
-                    let zoom = ui.ctx().zoom_factor();
-                    if zoom != 1. {
-                        let text = format!("{:.0} %", zoom * 100.);
-                        let zoom = crate::controls::fact(ui, text.into());
-                        if zoom.on_hover_text("Back to 100 %").clicked() {
-                            chosen = Some(Command::Normal);
-                        }
-                    }
-                    ui.with_layout(
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.add(egui::Label::new(text).truncate());
-                        },
-                    );
+                    chosen = status.button(ui);
+                    self.alerts(ui);
+                    chosen = reset_zoom(ui).or(chosen);
+                    status_message(ui, status.message);
                 });
             });
         if let Some(command) = chosen {
             self.run(command, ui.ctx());
         }
     }
+
+    fn alerts(&mut self, ui: &mut egui::Ui) {
+        let c = colors(ui);
+        let first = |phase| {
+            let mut found =
+                self.items.iter().filter(|i| i.progress().phase() == phase);
+            let first = found.next()?.id;
+            Some((first, 1 + found.count()))
+        };
+        let (failed, review) = (first(Phase::Failed), first(Phase::Review));
+        for (found, text, fill) in [
+            (failed, "✕ failed", c.fail),
+            (review, "⚠ to review", c.warn),
+        ] {
+            let Some((id, n)) = found else { continue };
+            // Its own page says it already.
+            if self.page == Page::Item(id) {
+                continue;
+            }
+            let (sign, word) = text.split_once(' ').unwrap();
+            let text = format!("{sign} {n} {word}");
+            if alarm(ui, &text, fill).on_hover_text("Show it").clicked() {
+                self.table.select(id);
+                self.page = Page::Item(id);
+            }
+        }
+    }
+}
+
+fn status_message(ui: &mut egui::Ui, text: String) {
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.add(egui::Label::new(text).truncate());
+    });
 }
 
 #[cfg(test)]

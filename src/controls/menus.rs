@@ -4,38 +4,29 @@ use super::{line, width_of, words};
 use crate::theme::{colors, MENU_ROW};
 use eframe::egui::{self, Rect, Role, Sense, Ui, WidgetInfo};
 
-/// One command in a menu. Returns true, and closes the menu, when it is chosen.
-pub fn menu_row(
-    ui: &mut Ui,
+fn palette(
+    ui: &Ui,
+    rect: Rect,
     enabled: bool,
-    on: bool,
-    text: &str,
-    keys: &str,
-) -> bool {
+    here: bool,
+) -> (egui::Color32, egui::Color32) {
     let p = colors(ui);
-    let size = egui::vec2(ui.available_width(), MENU_ROW);
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(size, sense);
-    let here = enabled && (response.hovered() || response.has_focus());
-    let (color, weak) = if here {
+    if here {
         ui.painter().rect_filled(rect, 0., p.selection);
         (p.on_selection, p.on_selection)
     } else if enabled {
         (p.text, p.muted)
     } else {
         (p.disabled, p.disabled)
-    };
-    if on {
-        let mark = Rect::from_min_size(
-            rect.min + egui::vec2(6., 0.),
-            egui::vec2(18., MENU_ROW),
-        );
-        words(ui, mark, "✓".into(), color);
     }
+}
+
+fn paint_row(
+    ui: &Ui,
+    rect: Rect,
+    [text, keys]: [&str; 2],
+    (color, weak): (egui::Color32, egui::Color32),
+) {
     let end = rect.right() - 8.;
     let keys_at = end - width_of(ui, keys);
     let inner = rect.with_min_x(rect.left() + 24.);
@@ -46,6 +37,36 @@ pub fn menu_row(
         keys.into(),
         weak,
     );
+}
+
+fn check_mark(ui: &Ui, rect: Rect, color: egui::Color32) {
+    let mark = Rect::from_min_size(
+        rect.min + egui::vec2(6., 0.),
+        egui::vec2(18., MENU_ROW),
+    );
+    words(ui, mark, "✓".into(), color);
+}
+
+/// One command in a menu. Returns true, and closes the menu, when it is chosen.
+pub fn menu_row(
+    ui: &mut Ui,
+    enabled: bool,
+    on: bool,
+    [text, keys]: [&str; 2],
+) -> bool {
+    let size = egui::vec2(ui.available_width(), MENU_ROW);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let here = enabled && (response.hovered() || response.has_focus());
+    let colors = palette(ui, rect, enabled, here);
+    if on {
+        check_mark(ui, rect, colors.0);
+    }
+    paint_row(ui, rect, [text, keys], colors);
     response.widget_info(|| {
         WidgetInfo::selected(Role::MenuItem, enabled, on, text)
     });

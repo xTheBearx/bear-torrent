@@ -73,6 +73,13 @@ mod cocoa {
         }
         OPEN.set(Box::new(open))
             .map_err(|_| "Already handling URLs")?;
+        add_url_handler(class, selector)
+    }
+
+    fn add_url_handler(
+        class: &objc2::runtime::AnyClass,
+        selector: Sel,
+    ) -> Result<(), &'static str> {
         // SAFETY: AppKit's application:openURLs: returns void and passes the
         // receiver, selector, application and NSArray<NSURL> (v@:@@). An IMP
         // erases these types. The callback uses no delegate-specific fields.

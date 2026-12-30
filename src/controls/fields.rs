@@ -20,6 +20,33 @@ pub fn field(ui: &mut Ui, edit: egui::TextEdit<'_>, id: egui::Id) -> Response {
     ui.add(edit.id(id).frame(frame).min_size(egui::vec2(0., FIELD)))
 }
 
+fn draw_mark(ui: &Ui, square: Rect, on: Option<bool>, hovered: bool) {
+    let p = colors(ui);
+    let painter = ui.painter();
+    let at = |x: f32, y: f32| square.min + egui::vec2(x, y);
+    let white = Stroke::new(1.6, p.on_accent);
+    match on {
+        Some(false) => {
+            let edge = if hovered { p.accent } else { p.divider };
+            painter.rect(square, 2., p.panel, line(edge), StrokeKind::Inside);
+        }
+        Some(true) => {
+            painter.rect_filled(square, 2., p.accent);
+            painter.line(vec![at(3., 7.2), at(5.8, 10.), at(11., 4.3)], white);
+        }
+        None => {
+            painter.rect_filled(square, 2., p.accent);
+            painter.line_segment([at(3.5, 7.), at(10.5, 7.)], white);
+        }
+    }
+}
+
+fn focus_mark(ui: &Ui, square: Rect) {
+    let stroke = Stroke::new(MARK_LINE, colors(ui).accent);
+    ui.painter()
+        .rect_stroke(square.expand(3.), 3., stroke, StrokeKind::Inside);
+}
+
 /// A box to tick. `None` shows that it is ticked partly.
 pub fn tick(ui: &mut Ui, on: Option<bool>, text: &str, name: &str) -> Response {
     let p = colors(ui);
@@ -32,34 +59,13 @@ pub fn tick(ui: &mut Ui, on: Option<bool>, text: &str, name: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let middle = egui::pos2(rect.left() + INDICATOR / 2., rect.center().y);
     let square = Rect::from_center_size(middle, egui::Vec2::splat(INDICATOR));
-    let painter = ui.painter();
-    let at = |x: f32, y: f32| square.min + egui::vec2(x, y);
-    let white = Stroke::new(1.6, p.on_accent);
-    match on {
-        Some(false) => {
-            let edge = if response.hovered() {
-                p.accent
-            } else {
-                p.divider
-            };
-            painter.rect(square, 2., p.panel, line(edge), StrokeKind::Inside);
-        }
-        Some(true) => {
-            painter.rect_filled(square, 2., p.accent);
-            painter.line(vec![at(3., 7.2), at(5.8, 10.), at(11., 4.3)], white);
-        }
-        None => {
-            painter.rect_filled(square, 2., p.accent);
-            painter.line_segment([at(3.5, 7.), at(10.5, 7.)], white);
-        }
-    }
+    draw_mark(ui, square, on, response.hovered());
     if !text.is_empty() {
         let rest = rect.with_min_x(rect.left() + INDICATOR + 6.);
         words(ui, rest.expand2(egui::vec2(1., 0.)), text.into(), p.text);
     }
     if response.has_focus() {
-        let stroke = Stroke::new(MARK_LINE, p.accent);
-        painter.rect_stroke(square.expand(3.), 3., stroke, StrokeKind::Inside);
+        focus_mark(ui, square);
     }
     response.widget_info(|| {
         WidgetInfo::selected(
@@ -70,6 +76,92 @@ pub fn tick(ui: &mut Ui, on: Option<bool>, text: &str, name: &str) -> Response {
         )
     });
     response
+}
+
+fn segments(rect: Rect, widths: Vec<f32>) -> Vec<Rect> {
+    let mut parts = Vec::new();
+    let mut left = rect.left() + 2.;
+    for width in widths {
+        let x = left..=left + width;
+        parts.push(Rect::from_x_y_ranges(
+            x,
+            rect.top() + 2.0..=rect.bottom() - 2.,
+        ));
+        left += width;
+    }
+    parts
+}
+
+fn picked(ui: &Ui, group: &Response, parts: &[Rect], mut at: usize) -> usize {
+    let id = group.id;
+    if group.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        group.surrender_focus(); // Enter is for the OK button.
+    }
+    if group.clicked() {
+        let pointer = group.interact_pointer_pos();
+        let hit =
+            pointer.and_then(|pos| parts.iter().position(|r| r.contains(pos)));
+        at = hit.unwrap_or(at);
+    }
+    if group.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, ARROWS));
+        ui.input(|i| {
+            if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::ArrowDown) {
+                at = (at + 1).min(parts.len() - 1);
+            }
+            if i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowUp) {
+                at = at.saturating_sub(1);
+            }
+        });
+    }
+    at
+}
+
+fn paint_track(ui: &Ui, group: &Response, part: Rect) {
+    let id = group.id;
+    let p = colors(ui);
+    let rect = group.rect;
+    let now = ui.input(|i| i.time);
+    let chosen = ui.data(|d| d.get_temp::<f64>(id));
+    let time = match chosen {
+        Some(t) if now - t < 0.5 => SLIDE,
+        _ => 0.,
+    };
+    let slide =
+        |name, to| ui.ctx().animate_value_with_time(id.with(name), to, time);
+    let (x0, x1) = (slide("left", part.left()), slide("right", part.right()));
+    let painter = ui.painter();
+    painter.rect(rect, 3., p.window, line(p.border), StrokeKind::Inside);
+    let pill = Rect::from_x_y_ranges(x0..=x1, part.y_range());
+    painter.rect(pill, 2., p.chosen_bg, line(p.chosen), StrokeKind::Inside);
+}
+
+fn paint_options<'a>(
+    ui: &mut Ui,
+    group: &Response,
+    at: usize,
+    choices: impl Iterator<Item = (&'a str, Rect)>,
+) {
+    let id = group.id;
+    let p = colors(ui);
+    let painter = ui.painter();
+    for (i, (text, part)) in choices.enumerate() {
+        let color = if i == at { p.on_chosen } else { p.text };
+        let font = FontId::proportional(BODY);
+        painter.text(
+            part.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            font,
+            color,
+        );
+        // One name for each, for screen readers.
+        let part = ui.interact(part, id.with(i), Sense::hover());
+        part.widget_info(|| {
+            WidgetInfo::selected(Role::RadioButton, true, i == at, text)
+        });
+    }
+    focus_line(ui, group);
 }
 
 /// One of a few: a track with an orange pill on the chosen one. The arrows
@@ -83,83 +175,24 @@ pub fn options<T: Copy + PartialEq>(
     if all.is_empty() {
         return;
     }
-    let p = colors(ui);
     let widths: Vec<_> =
         all.iter().map(|(_, t)| width_of(ui, t) + 24.).collect();
     let size = egui::vec2(widths.iter().sum::<f32>() + 4., FIELD);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.scope_id().with(id);
     let group = ui.interact(rect, id, Sense::click());
-    if group.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-        group.surrender_focus(); // Enter is for the OK button.
-    }
-    let mut at = all.iter().position(|(v, _)| v == value).unwrap_or(0);
-    let mut parts = Vec::new();
-    let mut left = rect.left() + 2.;
-    for width in widths {
-        let x = left..=left + width;
-        parts.push(Rect::from_x_y_ranges(
-            x,
-            rect.top() + 2.0..=rect.bottom() - 2.,
-        ));
-        left += width;
-    }
-    let before = at;
-    if group.clicked() {
-        let pointer = group.interact_pointer_pos();
-        let hit =
-            pointer.and_then(|pos| parts.iter().position(|r| r.contains(pos)));
-        at = hit.unwrap_or(at);
-    }
-    if group.has_focus() {
-        ui.memory_mut(|m| m.set_focus_lock_filter(id, ARROWS));
-        ui.input(|i| {
-            if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::ArrowDown) {
-                at = (at + 1).min(all.len() - 1);
-            }
-            if i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowUp) {
-                at = at.saturating_sub(1);
-            }
-        });
-    }
+    let before = all.iter().position(|(v, _)| v == value).unwrap_or(0);
+    let parts = segments(rect, widths);
+    let at = picked(ui, &group, &parts, before);
     // Only the user's choice slides.
     let now = ui.input(|i| i.time);
     if at != before {
         *value = all[at].0;
         ui.data_mut(|d| d.insert_temp(id, now));
     }
-    let chosen = ui.data(|d| d.get_temp::<f64>(id));
-    let time = match chosen {
-        Some(t) if now - t < 0.5 => SLIDE,
-        _ => 0.,
-    };
-    let slide =
-        |name, to| ui.ctx().animate_value_with_time(id.with(name), to, time);
-    let (x0, x1) = (
-        slide("left", parts[at].left()),
-        slide("right", parts[at].right()),
-    );
-    let painter = ui.painter();
-    painter.rect(rect, 3., p.window, line(p.border), StrokeKind::Inside);
-    let pill = Rect::from_x_y_ranges(x0..=x1, parts[at].y_range());
-    painter.rect(pill, 2., p.chosen_bg, line(p.chosen), StrokeKind::Inside);
-    for (i, ((_, text), part)) in all.iter().zip(&parts).enumerate() {
-        let color = if i == at { p.on_chosen } else { p.text };
-        let font = FontId::proportional(BODY);
-        painter.text(
-            part.center(),
-            egui::Align2::CENTER_CENTER,
-            text,
-            font,
-            color,
-        );
-        // One name for each, for screen readers.
-        let part = ui.interact(*part, id.with(i), Sense::hover());
-        part.widget_info(|| {
-            WidgetInfo::selected(Role::RadioButton, true, i == at, *text)
-        });
-    }
-    focus_line(ui, &group);
+    paint_track(ui, &group, parts[at]);
+    let choices = all.iter().map(|&(_, text)| text).zip(parts);
+    paint_options(ui, &group, at, choices);
 }
 
 const ARROWS: EventFilter = EventFilter {
@@ -169,81 +202,100 @@ const ARROWS: EventFilter = EventFilter {
     escape: false,
 };
 
+fn list_style(ui: &mut Ui) {
+    let p = colors(ui);
+    ui.spacing_mut().interact_size.y = FIELD;
+    let w = &mut ui.visuals_mut().widgets;
+    for state in [&mut w.inactive, &mut w.hovered, &mut w.open, &mut w.active] {
+        state.corner_radius = egui::CornerRadius::ZERO;
+        state.weak_bg_fill = p.panel;
+    }
+    w.inactive.bg_stroke = line(p.border);
+    w.open.bg_stroke = line(p.accent);
+}
+
+fn combo(label: &Response, width: f32, name: String) -> egui::ComboBox<'_> {
+    egui::ComboBox::from_id_salt(label.id)
+        .selected_text(name)
+        .truncate()
+        .width(width)
+        .height(20. * MENU_ROW)
+        .icon(|ui, rect, _, _| {
+            let color = colors(ui).text;
+            let font = FontId::proportional(BODY);
+            let middle = egui::Align2::CENTER_CENTER;
+            ui.painter().text(rect.center(), middle, "▾", font, color);
+        })
+}
+
+fn choose<T: PartialEq>(
+    ui: &Ui,
+    value: &T,
+    all: &[T],
+    name: impl Fn(&T) -> String,
+) -> Option<usize> {
+    let at = all.iter().position(|o| o == value).unwrap_or(0);
+    ui.input(|i| {
+        let typed = i.events.iter().find_map(|e| match e {
+            egui::Event::Text(t) if !t.trim().is_empty() => {
+                Some(t.to_lowercase())
+            }
+            _ => None,
+        });
+        let starts = |t: String| {
+            let mut names = all.iter().map(|o| name(o).to_lowercase());
+            names.position(|n| n.starts_with(&t))
+        };
+        if i.key_pressed(Key::ArrowDown) {
+            Some((at + 1).min(all.len() - 1))
+        } else if i.key_pressed(Key::ArrowUp) {
+            Some(at.saturating_sub(1))
+        } else {
+            typed.and_then(starts)
+        }
+    })
+}
+
+fn list_rows<T: Clone + PartialEq>(
+    ui: &mut Ui,
+    value: &mut T,
+    all: &[T],
+    name: &impl Fn(&T) -> String,
+) {
+    for option in all {
+        if menu_row(ui, true, option == value, [&name(option), ""]) {
+            *value = option.clone();
+        }
+    }
+}
+
 /// A list that drops down, for five or more options.
 pub fn drop_down<T: Clone + PartialEq>(
     ui: &mut Ui,
-    label: &Response,
-    width: f32,
+    (label, width): (&Response, f32),
     value: &mut T,
-    all: &[T],
-    name: impl Fn(&T) -> String,
+    (all, name): (&[T], impl Fn(&T) -> String),
 ) {
     if all.is_empty() {
         return;
     }
-    let p = colors(ui);
     let shown = ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = FIELD;
-        let w = &mut ui.visuals_mut().widgets;
-        for state in
-            [&mut w.inactive, &mut w.hovered, &mut w.open, &mut w.active]
-        {
-            state.corner_radius = egui::CornerRadius::ZERO;
-            state.weak_bg_fill = p.panel;
-        }
-        w.inactive.bg_stroke = line(p.border);
-        w.open.bg_stroke = line(p.accent);
-        egui::ComboBox::from_id_salt(label.id)
-            .selected_text(name(value))
-            .truncate()
-            .width(width)
-            .height(20. * MENU_ROW)
-            .icon(|ui, rect, _, _| {
-                let color = colors(ui).text;
-                let font = FontId::proportional(BODY);
-                let middle = egui::Align2::CENTER_CENTER;
-                ui.painter().text(rect.center(), middle, "▾", font, color);
-            })
+        list_style(ui);
+        combo(label, width, name(value))
             .show_ui(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
                 ui.set_width(width - 8.);
-                for option in all {
-                    if menu_row(ui, true, option == value, &name(option), "") {
-                        *value = option.clone();
-                    }
-                }
+                list_rows(ui, value, all, &name);
             })
             .response
             .labelled_by(label.id)
     });
     let list = shown.inner;
-    if list.has_focus() {
-        // While it is open the arrows move through its entries.
-        if !egui::Popup::is_any_open(ui.ctx()) {
-            ui.memory_mut(|m| m.set_focus_lock_filter(list.id, ARROWS));
-            let at = all.iter().position(|o| o == value).unwrap_or(0);
-            let to = ui.input(|i| {
-                let typed = i.events.iter().find_map(|e| match e {
-                    egui::Event::Text(t) if !t.trim().is_empty() => {
-                        Some(t.to_lowercase())
-                    }
-                    _ => None,
-                });
-                let starts = |t: String| {
-                    let mut names = all.iter().map(|o| name(o).to_lowercase());
-                    names.position(|n| n.starts_with(&t))
-                };
-                if i.key_pressed(Key::ArrowDown) {
-                    Some((at + 1).min(all.len() - 1))
-                } else if i.key_pressed(Key::ArrowUp) {
-                    Some(at.saturating_sub(1))
-                } else {
-                    typed.and_then(starts)
-                }
-            });
-            if let Some(to) = to {
-                *value = all[to].clone();
-            }
+    // While the popup is open, the arrows navigate entries instead.
+    if list.has_focus() && !egui::Popup::is_any_open(ui.ctx()) {
+        ui.memory_mut(|m| m.set_focus_lock_filter(list.id, ARROWS));
+        if let Some(to) = choose(ui, value, all, name) {
+            *value = all[to].clone();
         }
     }
 }

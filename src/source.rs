@@ -7,6 +7,64 @@ use url::Url;
 
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 
+fn v1_hash(value: &str) -> Result<String> {
+    // The engine only decodes uppercase base32. Hex is
+    // case-insensitive.
+    let hash = value[9..].to_ascii_uppercase();
+
+    let hex = hash.len() == 40 && hash.bytes().all(|c| c.is_ascii_hexdigit());
+    let base32 = hash.len() == 32
+        && hash
+            .bytes()
+            .all(|c| c.is_ascii_alphabetic() || matches!(c, b'2'..=b'7'));
+    ensure!(hex || base32, "Invalid or duplicate torrent hash");
+    Ok(format!("urn:btih:{hash}"))
+}
+
+fn usable_tracker(value: &str) -> bool {
+    // Skip trackers the engine cannot use, such as wss:// ones from
+    // WebTorrent links. Other trackers and DHT can still find
+    // peers.
+    Url::parse(value).is_ok_and(|t| {
+        matches!(t.scheme(), "http" | "https" | "udp") && t.host().is_some()
+    })
+}
+
+fn has_prefix(value: &str, prefix: &str) -> bool {
+    value
+        .get(..prefix.len())
+        .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+}
+
+fn torrent_hash(url: &Url) -> Result<String> {
+    let mut v1 = None;
+    let mut v2 = None;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "xt" if has_prefix(&value, "urn:btih:") => {
+                ensure!(v1.is_none(), "Invalid or duplicate torrent hash");
+                v1 = Some(v1_hash(&value)?);
+            }
+            // 1220 stands for a SHA-256 hash.
+            "xt" if has_prefix(&value, "urn:btmh:1220") => {
+                let hash = value[13..].to_ascii_lowercase();
+                let valid = v2.is_none()
+                    && hash.len() == 64
+                    && hash.bytes().all(|c| c.is_ascii_hexdigit());
+                v2 = Some(valid.then(|| format!("urn:btmh:1220{hash}")));
+            }
+            _ => {}
+        }
+    }
+    // A torrent with both hashes is used as v1, so its v2 hash does not matter.
+    let hash = match (v1, v2) {
+        (Some(hash), _) | (None, Some(Some(hash))) => hash,
+        (None, Some(None)) => bail!("Invalid or duplicate torrent hash"),
+        (None, None) => bail!("The link has no BitTorrent hash"),
+    };
+    Ok(hash)
+}
+
 pub fn magnet(input: &str) -> Result<String> {
     ensure!(
         input.len() <= 32768 && !input.chars().any(char::is_control),
@@ -19,67 +77,13 @@ pub fn magnet(input: &str) -> Result<String> {
             && url.path().is_empty(),
         "Expected magnet:?xt=urn:btih:..."
     );
-    let mut v1 = None;
-    let mut v2 = None;
-    let mut trackers = Vec::new();
-    for (key, value) in url.query_pairs() {
-        match key.as_ref() {
-            "xt" if value
-                .get(..9)
-                .is_some_and(|s| s.eq_ignore_ascii_case("urn:btih:")) =>
-            {
-                // The engine only decodes uppercase base32. Hex is
-                // case-insensitive.
-                let hash = value[9..].to_ascii_uppercase();
-                ensure!(
-                    v1.is_none()
-                        && ((hash.len() == 40
-                            && hash.bytes().all(|c| c.is_ascii_hexdigit()))
-                            || (hash.len() == 32
-                                && hash
-                                    .bytes()
-                                    .all(|c| c.is_ascii_alphabetic()
-                                        || matches!(c, b'2'..=b'7')))),
-                    "Invalid or duplicate torrent hash"
-                );
-                v1 = Some(format!("urn:btih:{hash}"));
-            }
-            // 1220 stands for a SHA-256 hash.
-            "xt" if value
-                .get(..13)
-                .is_some_and(|s| s.eq_ignore_ascii_case("urn:btmh:1220")) =>
-            {
-                let hash = value[13..].to_ascii_lowercase();
-                let valid = v2.is_none()
-                    && hash.len() == 64
-                    && hash.bytes().all(|c| c.is_ascii_hexdigit());
-                v2 = Some(valid.then(|| format!("urn:btmh:1220{hash}")));
-            }
-            "tr" => {
-                // Skip trackers the engine cannot use, such as wss:// ones from
-                // WebTorrent links. Other trackers and DHT can still find
-                // peers.
-                let usable = Url::parse(&value).is_ok_and(|t| {
-                    matches!(t.scheme(), "http" | "https" | "udp")
-                        && t.host().is_some()
-                });
-                if usable {
-                    trackers.push(value);
-                }
-            }
-            _ => {}
-        }
-    }
-    // A torrent with both hashes is used as v1, so its v2 hash does not matter.
-    let hash = match (v1, v2) {
-        (Some(hash), _) | (None, Some(Some(hash))) => hash,
-        (None, Some(None)) => bail!("Invalid or duplicate torrent hash"),
-        (None, None) => bail!("The link has no BitTorrent hash"),
-    };
+    let hash = torrent_hash(&url)?;
     let mut clean = Url::parse("magnet:?")?;
     clean.query_pairs_mut().append_pair("xt", &hash);
-    for tracker in trackers {
-        clean.query_pairs_mut().append_pair("tr", &tracker);
+    for (key, tracker) in url.query_pairs() {
+        if key == "tr" && usable_tracker(&tracker) {
+            clean.query_pairs_mut().append_pair("tr", &tracker);
+        }
     }
     Ok(clean.to_string())
 }
@@ -189,6 +193,12 @@ mod tests {
             assert_eq!(parsed.as_id32().unwrap().as_string(), hash);
             assert!(parsed.as_id20().is_none());
         }
+    }
+
+    #[test]
+    fn hybrid_links_use_v1_even_with_damaged_v2() {
+        let hash = "0123456789abcdef".repeat(4);
+        let v2 = format!("xt=urn:btmh:1220{hash}");
         // In either order, and even if the v2 hash is damaged.
         for both in [
             format!("{LINK}&{v2}"),
@@ -197,6 +207,12 @@ mod tests {
         ] {
             assert_eq!(magnet(&both).unwrap(), magnet(LINK).unwrap());
         }
+    }
+
+    #[test]
+    fn invalid_v2_links_are_rejected() {
+        let hash = "0123456789abcdef".repeat(4);
+        let v2 = format!("xt=urn:btmh:1220{hash}");
         for bad in [
             format!("magnet:?{v2}0"),
             format!("magnet:?{}", &v2[..v2.len() - 1]),
@@ -209,6 +225,42 @@ mod tests {
         }
     }
 
+    const BITS: &[&str] = &[
+        "%",
+        "%00",
+        "%0a",
+        "\0",
+        "\n",
+        "é",
+        "\u{202e}",
+        "&",
+        "=",
+        "#",
+        "?",
+        "//",
+        "@",
+        ":",
+        "xt=",
+        "urn:btih:",
+        "&tr=http://[::1]:99999/",
+        "&tr=javascript:x",
+        "magnet:",
+        " ",
+    ];
+    fn verify_clean(link: &str, text: &str) {
+        assert_eq!(magnet(link).unwrap(), link);
+        assert!(librqbit::Magnet::parse(link).unwrap().as_id20().is_some());
+        for (key, value) in Url::parse(link).unwrap().query_pairs() {
+            match &*key {
+                "xt" => {}
+                "tr" => {
+                    assert!(Url::parse(&value).unwrap().host().is_some())
+                }
+                other => panic!("{other} was kept from {text:?}"),
+            }
+        }
+    }
+
     /// Damage good links in many ways. None may crash the parser, and whatever
     /// it accepts must be a clean link that the engine reads the same way.
     #[test]
@@ -216,28 +268,6 @@ mod tests {
         let base = format!(
             "{LINK}&dn=a%20b&tr=udp%3A%2F%2Fexample.org%3A80&xs=http://x&so=1"
         );
-        let bits = [
-            "%",
-            "%00",
-            "%0a",
-            "\0",
-            "\n",
-            "é",
-            "\u{202e}",
-            "&",
-            "=",
-            "#",
-            "?",
-            "//",
-            "@",
-            ":",
-            "xt=",
-            "urn:btih:",
-            "&tr=http://[::1]:99999/",
-            "&tr=javascript:x",
-            "magnet:",
-            " ",
-        ];
         let mut seed = 1u64;
         let mut next = |n: usize| {
             seed = seed
@@ -251,27 +281,14 @@ mod tests {
             for _ in 0..=next(3) {
                 let at = next(chars.len());
                 let end = (at + next(12)).min(chars.len());
-                let bit = bits[next(bits.len())];
+                let bit = BITS[next(BITS.len())];
                 chars.splice(at..end, bit.chars());
             }
             let text: String = chars.into_iter().collect();
             let _ = parse(&text);
             let Ok(link) = magnet(&text) else { continue };
             accepted += 1;
-            assert_eq!(magnet(&link).unwrap(), link);
-            assert!(librqbit::Magnet::parse(&link)
-                .unwrap()
-                .as_id20()
-                .is_some());
-            for (key, value) in Url::parse(&link).unwrap().query_pairs() {
-                match &*key {
-                    "xt" => {}
-                    "tr" => {
-                        assert!(Url::parse(&value).unwrap().host().is_some())
-                    }
-                    other => panic!("{other} was kept from {text:?}"),
-                }
-            }
+            verify_clean(&link, &text);
         }
         assert!(accepted > 1000);
     }

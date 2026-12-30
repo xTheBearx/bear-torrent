@@ -63,9 +63,14 @@ impl Engine {
             users: 0.into(),
             files: 0.into(),
         }));
+        engine.watch_network();
+        engine
+    }
+
+    fn watch_network(&self) {
         // Notice when the chosen network goes away or comes back.
-        let shared = Arc::downgrade(&engine.0);
-        let refresh = engine.0.refresh.clone();
+        let shared = Arc::downgrade(&self.0);
+        let refresh = self.0.refresh.clone();
         tokio::spawn(async move {
             let mut scan_failed = false;
             loop {
@@ -74,29 +79,7 @@ impl Engine {
                 };
                 let (choice, version) = engine.0.choice.lock().unwrap().clone();
                 if choice != Choice::Any {
-                    let waiting = choice.pending();
-                    // Neither the UI nor a lock is held across system
-                    // enumeration.
-                    let scan = tokio::task::spawn_blocking(move || {
-                        network::find(&choice)
-                    })
-                    .await;
-                    let network = match scan {
-                        Ok(Ok(network)) => {
-                            scan_failed = false;
-                            network
-                        }
-                        _ => {
-                            if !scan_failed {
-                                crate::diagnostics::record(
-                                    "adapter scan",
-                                    "could not list connections",
-                                );
-                            }
-                            scan_failed = true;
-                            waiting
-                        }
-                    };
+                    let network = Self::scan(choice, &mut scan_failed).await;
                     engine.scanned(version, network);
                 }
                 drop(engine);
@@ -106,7 +89,29 @@ impl Engine {
                 }
             }
         });
-        engine
+    }
+
+    async fn scan(choice: Choice, scan_failed: &mut bool) -> Network {
+        let waiting = choice.pending();
+        // Run enumeration off the UI thread without holding a lock.
+        let scan =
+            tokio::task::spawn_blocking(move || network::find(&choice)).await;
+        match scan {
+            Ok(Ok(network)) => {
+                *scan_failed = false;
+                network
+            }
+            _ => {
+                if !*scan_failed {
+                    crate::diagnostics::record(
+                        "adapter scan",
+                        "could not list connections",
+                    );
+                }
+                *scan_failed = true;
+                waiting
+            }
+        }
     }
 
     pub fn set_limits(&self, limits: Limits) {
@@ -177,50 +182,76 @@ impl Engine {
                 current.changed().await?;
                 continue;
             }
-            let mut open = self.0.open.lock().await;
-            if *current.borrow() != network {
-                continue;
-            }
-            if let Some((_, old)) = open.take_if(|(on, _)| *on != network) {
-                old.stop().await;
-                if *current.borrow() != network {
-                    continue;
-                }
-            }
-            let session = match &*open {
-                Some((_, session)) => session.clone(),
-                None => {
-                    let limits = *self.0.limits.lock().unwrap();
-                    match open_session(&network, limits, self.0.local).await {
-                        Ok(session) => session,
-                        Err(_) if *current.borrow() != network => continue,
-                        Err(e) => {
-                            // An adapter that comes or goes can need a moment.
-                            tries += 1;
-                            if network == Network::Any || tries > 15 {
-                                return Err(e);
-                            }
-                            drop(open);
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-                            continue;
-                        }
+
+            match self.try_lease(network.clone(), &current).await {
+                Ok(Some(lease)) => return Ok(lease),
+                Ok(None) => continue,
+                Err(e) => {
+                    // An adapter that comes or goes can need a moment.
+                    tries += 1;
+                    if network == Network::Any || tries > 15 {
+                        return Err(e);
                     }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
                 }
-            };
-            // The preference may have changed while opening a session.
-            if *current.borrow() != network {
-                session.stop().await;
-                *open = None;
-                continue;
             }
-            *open = Some((network.clone(), session.clone()));
-            self.0.users.fetch_add(1, SeqCst);
-            return Ok(Lease {
-                engine: self.clone(),
-                session,
-                network,
-            });
         }
+    }
+
+    async fn ready_to_open(
+        open: &mut Option<(Network, Arc<Session>)>,
+        network: &Network,
+        current: &watch::Receiver<Network>,
+    ) -> bool {
+        if *current.borrow() != *network {
+            return false;
+        }
+        if let Some((_, old)) = open.take_if(|(on, _)| on != network) {
+            old.stop().await;
+        }
+        *current.borrow() == *network
+    }
+
+    /// None means the preferred adapter changed while we held the session lock.
+    async fn try_lease(
+        &self,
+        network: Network,
+        current: &watch::Receiver<Network>,
+    ) -> Result<Option<Lease>> {
+        let mut open = self.0.open.lock().await;
+        if !Self::ready_to_open(&mut open, &network, current).await {
+            return Ok(None);
+        }
+        let session = match &*open {
+            Some((_, session)) => session.clone(),
+            None => match self.start_session(&network).await {
+                Ok(session) => session,
+                Err(_) if *current.borrow() != network => return Ok(None),
+                Err(e) => return Err(e),
+            },
+        };
+        // The preference may have changed while opening a session.
+        if *current.borrow() != network {
+            session.stop().await;
+            *open = None;
+            return Ok(None);
+        }
+        *open = Some((network.clone(), session.clone()));
+        Ok(Some(self.track_session(network, session)))
+    }
+
+    fn track_session(&self, network: Network, session: Arc<Session>) -> Lease {
+        self.0.users.fetch_add(1, SeqCst);
+        Lease {
+            engine: self.clone(),
+            session,
+            network,
+        }
+    }
+
+    async fn start_session(&self, network: &Network) -> Result<Arc<Session>> {
+        let limits = *self.0.limits.lock().unwrap();
+        open_session(network, limits, self.0.local).await
     }
 
     /// How many more files the system lets the app open.
@@ -231,6 +262,7 @@ impl Engine {
                 .saturating_sub(self.0.files.load(SeqCst)),
         )
     }
+
     #[cfg(not(unix))]
     pub fn most_files(&self) -> Option<usize> {
         None
@@ -257,35 +289,43 @@ impl Drop for Lease {
     }
 }
 
+fn session_options(
+    network: &Network,
+    limits: Limits,
+    local: bool,
+    ipv4_only: bool,
+) -> SessionOptions {
+    let bind_device_name = match network {
+        Network::Only(adapter) => Some(adapter.name.clone()),
+        _ => None,
+    };
+    SessionOptions {
+        dht: (!local).then(|| DhtSessionConfig {
+            persistence: None,
+            ..Default::default()
+        }),
+        listen: Some(ListenerOptions {
+            ipv4_only,
+            ..Default::default()
+        }),
+        bind_device_name,
+        disable_local_service_discovery: true,
+        ratelimits: LimitsConfig {
+            upload_bps: limits.up,
+            download_bps: limits.down,
+        },
+        ipv4_only,
+        ..Default::default()
+    }
+}
+
 pub async fn open_session(
     network: &Network,
     limits: Limits,
     local: bool,
 ) -> Result<Arc<Session>> {
-    let options = |ipv4_only| {
-        let bind_device_name = match network {
-            Network::Only(adapter) => Some(adapter.name.clone()),
-            _ => None,
-        };
-        SessionOptions {
-            dht: (!local).then(|| DhtSessionConfig {
-                persistence: None,
-                ..Default::default()
-            }),
-            listen: Some(ListenerOptions {
-                ipv4_only,
-                ..Default::default()
-            }),
-            bind_device_name,
-            disable_local_service_discovery: true,
-            ratelimits: LimitsConfig {
-                upload_bps: limits.up,
-                download_bps: limits.down,
-            },
-            ipv4_only,
-            ..Default::default()
-        }
-    };
+    let options =
+        |ipv4_only| session_options(network, limits, local, ipv4_only);
     // Transfers bring their own folder.
     let folder = PathBuf::new();
     let one_adapter_on_windows =
@@ -326,4 +366,32 @@ async fn an_old_scan_cannot_restore_an_unrestricted_connection() {
     engine.choose(choice.clone());
     engine.scanned(1, Network::Any);
     assert_eq!(*engine.network().borrow(), choice.pending());
+}
+
+#[tokio::test]
+async fn stale_adapter_request_does_not_claim_a_session() {
+    let missing = Choice::Adapter("absent adapter".into());
+    let engine = Engine::new(Limits::default(), missing, true);
+    let network = engine.network();
+    assert!(engine
+        .try_lease(Network::Any, &network)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(engine.0.users.load(SeqCst), 0);
+    assert!(engine.0.open.lock().await.is_none());
+}
+
+#[tokio::test]
+async fn simultaneous_users_keep_the_session_until_the_last_lease() {
+    let engine = Engine::new(Limits::default(), Choice::Any, true);
+    let (first, second) =
+        tokio::try_join!(engine.lease(), engine.lease()).unwrap();
+    assert!(Arc::ptr_eq(&first.session, &second.session));
+    drop(first);
+    tokio::task::yield_now().await;
+    let next = engine.lease().await.unwrap();
+    assert!(Arc::ptr_eq(&second.session, &next.session));
+    drop((second, next));
+    assert_eq!(engine.0.users.load(SeqCst), 0);
 }

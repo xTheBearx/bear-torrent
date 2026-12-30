@@ -80,13 +80,17 @@ impl Layout {
                     continue;
                 }
             };
-            let text = RichText::new(text);
-            let text = match place {
-                0 => text.monospace(),
-                _ => text,
-            };
+            let text = cell_text(place, text);
             columns.text(ui, place, text, shade(color));
         }
+    }
+}
+
+fn cell_text(place: usize, text: String) -> RichText {
+    let text = RichText::new(text);
+    match place {
+        0 => text.monospace(),
+        _ => text,
     }
 }
 
@@ -150,6 +154,37 @@ fn empty_message(ui: &mut Ui, empty: bool) {
     });
 }
 
+struct RowContext<'a> {
+    layout: Layout,
+    ids: &'a [u64],
+    items: &'a [Item],
+}
+
+fn describe(row: &egui::Response, progress: &Progress, selected: bool) {
+    row.widget_info(|| {
+        let mut text = format!("{}, {}", title(progress), state(progress));
+        if part(progress).is_some() {
+            text += &format!(", {}", percent(progress));
+        }
+        egui::WidgetInfo::selected(
+            egui::Role::ListBoxOption,
+            true,
+            selected,
+            text,
+        )
+    });
+}
+
+fn row_tip(row: egui::Response, progress: &Progress) {
+    row.on_hover_ui(|ui| {
+        ui.monospace(RichText::new(title(progress)).color(colors(ui).name));
+        ui.label(state(progress));
+        if let Some(rates) = &progress.rates {
+            ui.label(rates.to_string());
+        }
+    });
+}
+
 impl Table {
     /// Move with the arrows and the like.
     fn keys(&mut self, ui: &Ui, ids: &[u64], page: usize) {
@@ -183,7 +218,6 @@ impl Table {
     }
 
     fn header(&mut self, ui: &mut Ui, columns: &Columns, shown: &[usize]) {
-        let p = colors(ui);
         for (place, column) in shown.iter().enumerate() {
             let (kind, name) = COLUMNS[*column];
             let cell = columns.0[place];
@@ -205,34 +239,35 @@ impl Table {
             if place == 0 {
                 continue;
             }
-            let line = Stroke::new(LINE, p.border);
-            ui.painter().vline(cell.left(), cell.y_range(), line);
-            let x = cell.left() - 3.0..=cell.left() + 3.;
-            let edge = Rect::from_x_y_ranges(x, cell.y_range());
-            let edge = ui.interact(
-                edge,
-                ui.scope_id().with(("edge", column)),
-                Sense::DRAG,
-            );
-            if edge.dragged() {
-                let width = &mut self.widths[column - 1];
-                *width = (*width - edge.drag_delta().x).clamp(50., 300.);
-            }
-            edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+            self.resize(ui, cell, *column);
         }
     }
 
-    /// Returns what the user asks for, about the ones that are selected then.
-    pub fn show(
+    fn resize(&mut self, ui: &mut Ui, cell: Rect, column: usize) {
+        let p = colors(ui);
+        let line = Stroke::new(LINE, p.border);
+        ui.painter().vline(cell.left(), cell.y_range(), line);
+        let x = cell.left() - 3.0..=cell.left() + 3.;
+        let edge = Rect::from_x_y_ranges(x, cell.y_range());
+        let edge = ui.interact(
+            edge,
+            ui.scope_id().with(("edge", column)),
+            Sense::DRAG,
+        );
+        if edge.dragged() {
+            let width = &mut self.widths[column - 1];
+            *width = (*width - edge.drag_delta().x).clamp(50., 300.);
+        }
+        edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+    }
+
+    fn handle_table(
         &mut self,
         ui: &mut Ui,
-        items: &[Item],
         id: egui::Id,
-    ) -> Option<Ask> {
+        ids: &[u64],
+    ) -> (egui::Response, usize) {
         let p = colors(ui);
-        let rows = self.order(items);
-        let ids: Vec<_> = rows.iter().map(|(id, _)| *id).collect();
-        self.retain_visible(&ids);
         let all = ui.available_rect_before_wrap();
         let table = ui.interact(all, id, Sense::click());
         table.widget_info(|| {
@@ -248,14 +283,23 @@ impl Table {
                 ..Default::default()
             };
             ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
-            self.keys(ui, &ids, page.max(1));
+            self.keys(ui, ids, page.max(1));
         }
         if table.clicked() {
             self.clear_selection();
             table.request_focus();
         }
+        (table, page)
+    }
 
-        let bar = if rows.len() > page { SCROLL_BAR } else { 0. };
+    fn layout(
+        &mut self,
+        ui: &mut Ui,
+        all: Rect,
+        scroll: bool,
+    ) -> (Layout, Rect) {
+        let p = colors(ui);
+        let bar = if scroll { SCROLL_BAR } else { 0. };
         let inner = all.shrink(1.);
         let layout = Layout::new(inner.width() - bar, &self.widths);
         let head = inner.with_max_y(inner.top() + TABLE_HEADER);
@@ -270,7 +314,39 @@ impl Table {
         );
 
         let body = inner.with_min_y(head.bottom() + 1.);
-        let mut asked = None;
+        (layout, body)
+    }
+
+    fn show_focus(ui: &Ui, table: &egui::Response) {
+        if table.has_focus() && by_keyboard(ui) {
+            let line = Stroke::new(MARK_LINE, colors(ui).accent);
+            let all = table.rect;
+            ui.painter().with_clip_rect(all).rect_stroke(
+                all,
+                0.,
+                line,
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+
+    /// Returns what the user asks for, about the ones that are selected then.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        items: &[Item],
+        id: egui::Id,
+    ) -> Option<Ask> {
+        let rows = self.order(items);
+        let ids: Vec<_> = rows.iter().map(|(id, _)| *id).collect();
+        self.retain_visible(&ids);
+        let (table, page) = self.handle_table(ui, id, &ids);
+        let (layout, body) = self.layout(ui, table.rect, rows.len() > page);
+        let view = RowContext {
+            layout,
+            ids: &ids,
+            items,
+        };
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
         let ui = &mut inside;
         ui.spacing_mut().item_spacing.y = 0.;
@@ -278,6 +354,17 @@ impl Table {
             empty_message(ui, items.is_empty());
             return None;
         }
+        let asked = self.render_rows(ui, &rows, &view, body.height());
+        Self::show_focus(ui, &table);
+        asked
+    }
+
+    fn scroll_area(
+        &mut self,
+        ui: &Ui,
+        ids: &[u64],
+        height: f32,
+    ) -> egui::ScrollArea {
         let mut area = egui::ScrollArea::vertical()
             .id_salt("downloads")
             .auto_shrink(false);
@@ -286,198 +373,120 @@ impl Table {
             let top = at.unwrap_or(0) as f32 * DOWNLOAD_ROW;
             let key = ui.scope_id().with("scrolled");
             let now = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.);
-            let least = top + DOWNLOAD_ROW - body.height();
+            let least = top + DOWNLOAD_ROW - height;
             area = area
                 .vertical_scroll_offset(now.clamp(least.max(0.).min(top), top));
         }
+        area
+    }
+}
+
+impl Table {
+    fn render_rows(
+        &mut self,
+        ui: &mut Ui,
+        rows: &[(u64, Progress)],
+        view: &RowContext<'_>,
+        height: f32,
+    ) -> Option<Ask> {
+        let mut asked = None;
+        let area = self.scroll_area(ui, view.ids, height);
         let key = ui.scope_id().with("scrolled");
         let output =
             area.show_rows(ui, DOWNLOAD_ROW, rows.len(), |ui, range| {
                 for (id, progress) in &rows[range] {
-                    let ask = self.row(ui, *id, progress, &ids, &layout, items);
+                    let ask = self.row(ui, (*id, progress), view);
                     asked = asked.or(ask);
                 }
             });
         ui.data_mut(|d| d.insert_temp(key, output.state.clamped_offset().y));
-        if table.has_focus() && by_keyboard(ui) {
-            // Where the keyboard is.
-            let line = Stroke::new(MARK_LINE, p.accent);
-            ui.painter().with_clip_rect(all).rect_stroke(
-                all,
-                0.,
-                line,
-                egui::StrokeKind::Inside,
-            );
-        }
         asked
     }
 
-    fn row(
+    fn select_row(
         &mut self,
-        ui: &mut Ui,
+        ui: &Ui,
+        row: &egui::Response,
         id: u64,
-        progress: &Progress,
         ids: &[u64],
-        layout: &Layout,
-        items: &[Item],
-    ) -> Option<Ask> {
-        let p = colors(ui);
-        let mut ask = None;
-        let size_of_row = egui::vec2(ui.available_width(), DOWNLOAD_ROW);
-        let (rect, _) = ui.allocate_exact_size(size_of_row, Sense::hover());
-        let row =
-            ui.interact(rect, ui.scope_id().with(("row", id)), Sense::CLICK);
+    ) {
         if row.clicked()
             || (row.secondary_clicked() && !self.selected.contains(&id))
         {
             let keys = ui.input(|i| i.modifiers);
             self.go(id, ids, keys.shift, keys.command);
         }
+    }
+
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        (id, progress): (u64, &Progress),
+        view: &RowContext<'_>,
+    ) -> Option<Ask> {
+        let mut ask = None;
+        let size_of_row = egui::vec2(ui.available_width(), DOWNLOAD_ROW);
+        let (rect, _) = ui.allocate_exact_size(size_of_row, Sense::hover());
+        let row =
+            ui.interact(rect, ui.scope_id().with(("row", id)), Sense::CLICK);
+        self.select_row(ui, &row, id, view.ids);
         if row.double_clicked() {
             ask = Some(Ask::Show);
         }
+
         let selected = self.selected.contains(&id);
+        if view.layout.paint(ui, rect, (id, progress), selected) {
+            self.select(id);
+            ask = Some(Ask::Remove);
+        }
+        describe(&row, progress, selected);
+        row.context_menu(|ui| self.row_menu(ui, view.items, &mut ask));
+        if row.hovered() && ask.is_none() {
+            row_tip(row, progress);
+        }
+        ask
+    }
+
+    fn row_menu(&self, ui: &mut Ui, items: &[Item], ask: &mut Option<Ask>) {
+        menu_body(ui, 220.);
+        let selected = self.selection();
+        let offers = Offers::new(items.iter().filter(|i| selected(i)));
+        let (run, name, can) = offers.run;
+        for (what, name, enabled, keys) in [
+            (Ask::Show, "Show details", true, "Enter"),
+            (run, name, can.is_ok(), "Space"),
+            (Ask::OpenFolder, "Open folder", true, ""),
+            (Ask::Remove, "Remove from list", true, "Delete"),
+        ] {
+            if menu_row(ui, enabled, false, [name, keys]) {
+                *ask = Some(what);
+            }
+        }
+    }
+}
+
+impl Layout {
+    fn paint(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        (id, progress): (u64, &Progress),
+        selected: bool,
+    ) -> bool {
+        let p = colors(ui);
         let over = ui.rect_contains_pointer(rect);
         if selected {
             ui.painter().rect_filled(rect, 0., p.selection);
         } else if over {
             ui.painter().rect_filled(rect, 0., p.hover);
         }
-        let columns = Columns::new(rect, &layout.widths);
-        layout.paint_cells(ui, &columns, progress, selected);
-        let close = columns.0[layout.shown.len()].shrink(3.);
+        let columns = Columns::new(rect, &self.widths);
+        self.paint_cells(ui, &columns, progress, selected);
+        let close = columns.0[self.shown.len()].shrink(3.);
         let icon = if selected { p.on_selection } else { p.text };
-        if (over || selected) && remove_button(ui, id, close, icon) {
-            self.select(id);
-            ask = Some(Ask::Remove);
-        }
-        row.widget_info(|| {
-            let mut text = format!("{}, {}", title(progress), state(progress));
-            if part(progress).is_some() {
-                text += &format!(", {}", percent(progress));
-            }
-            egui::WidgetInfo::selected(
-                egui::Role::ListBoxOption,
-                true,
-                selected,
-                text,
-            )
-        });
-        row.context_menu(|ui| {
-            menu_body(ui, 220.);
-            let selected = self.selection();
-            let offers = Offers::new(items.iter().filter(|i| selected(i)));
-            let (run, name, can) = offers.run;
-            for (what, name, enabled, keys) in [
-                (Ask::Show, "Show details", true, "Enter"),
-                (run, name, can.is_ok(), "Space"),
-                (Ask::OpenFolder, "Open folder", true, ""),
-                (Ask::Remove, "Remove from list", true, "Delete"),
-            ] {
-                if menu_row(ui, enabled, false, name, keys) {
-                    ask = Some(what);
-                }
-            }
-        });
-        if row.hovered() && ask.is_none() {
-            row.on_hover_ui(|ui| {
-                ui.monospace(RichText::new(title(progress)).color(p.name));
-                ui.label(state(progress));
-                if let Some(rates) = &progress.rates {
-                    ui.label(rates.to_string());
-                }
-            });
-        }
-        ask
+        (over || selected) && remove_button(ui, id, close, icon)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::transfer::{Phase, Rates};
-    use egui::{Event, PointerButton};
-    use std::collections::BTreeSet;
-
-    fn click_selected_row(
-        ctx: &egui::Context,
-        button: PointerButton,
-        x: f32,
-    ) -> (Table, Option<Ask>) {
-        let items = [1, 2].map(|id| Item::fake(id, Phase::Active, false));
-        let mut table = Table::default();
-        table.select_all(&items);
-        crate::theme::install(ctx);
-        let layout = Layout::new(420., &table.widths);
-        let progress = items[0].progress();
-        let mut frame = |event| {
-            let input = egui::RawInput {
-                events: vec![event],
-                ..Default::default()
-            };
-            let mut ask = None;
-            ctx.run_ui(input, |ui| {
-                ui.set_width(420.);
-                ask = table.row(ui, 1, &progress, &[1, 2], &layout, &items);
-            })
-            .drop_without_applying_deltas();
-            ask
-        };
-        let pos = egui::pos2(x, DOWNLOAD_ROW / 2.);
-        let click = |pressed| Event::PointerButton {
-            pos,
-            button,
-            pressed,
-            modifiers: Default::default(),
-        };
-        frame(Event::PointerMoved(pos));
-        frame(click(true));
-        let ask = frame(click(false));
-        (table, ask)
-    }
-
-    #[test]
-    fn remove_button_targets_only_its_own_row() {
-        let ctx = egui::Context::default();
-        let x = 420. - REMOVE / 2.;
-        let (table, ask) = click_selected_row(&ctx, PointerButton::Primary, x);
-        assert_eq!(ask, Some(Ask::Remove));
-        assert_eq!(table.selected, BTreeSet::from([1]));
-    }
-
-    #[test]
-    fn context_menu_preserves_the_group_selection() {
-        let ctx = egui::Context::default();
-        let (table, ask) =
-            click_selected_row(&ctx, PointerButton::Secondary, 30.);
-        assert!(egui::Popup::is_any_open(&ctx));
-        assert_eq!(ask, None);
-        assert_eq!(table.selected, BTreeSet::from([1, 2]));
-    }
-
-    #[test]
-    fn speed_cell_shows_only_the_current_direction() {
-        let mut p = Progress::default();
-        assert_eq!(speed_text(&p), "");
-        p.rates = Some(Rates {
-            down: 2.375,
-            up: 0.5,
-            peers: 2,
-            left: None,
-        });
-        assert_eq!(speed_text(&p), "↓ 2.38 MiB/s");
-        p.finished = true;
-        assert_eq!(speed_text(&p), "↑ 0.50 MiB/s");
-    }
-
-    #[test]
-    fn narrowing_the_window_keeps_names_visible_after_column_resizing() {
-        let preferred = [80., 300., 300., 100.];
-        let narrow = Layout::new(420., &preferred);
-        assert_eq!(narrow.shown, [0, 2, 3]);
-        assert!(420. - narrow.widths.iter().sum::<f32>() >= 90.);
-        let wide = Layout::new(1100., &preferred);
-        assert_eq!(wide.shown, [0, 1, 2, 3, 4]);
-        assert_eq!(wide.widths, [80., 300., 300., 100., REMOVE]);
-    }
-}
+mod tests;

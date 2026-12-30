@@ -1,20 +1,20 @@
 //! The settings window. Nothing changes before OK or Apply, except the button
 //! that asks the system to open links with this app.
 
+mod default_app;
 use crate::{
     background::Pending,
     controls::*,
-    default_app::{self, Opens, Outcome},
     engine::Limits,
     network::{self, Adapter, Choice},
     safety,
-    theme::{colors, GAP_GROUP, LIST_ROW, MENU_ROW},
+    theme::{colors, GAP_GROUP, MENU_ROW},
     widgets::{speed, SPEEDS},
 };
-use eframe::egui::{self, RichText};
+use default_app::DefaultApp;
+use eframe::egui;
 use std::{
     num::NonZeroU32,
-    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -54,151 +54,6 @@ const PAGES: [(Page, &str, &str); 4] = [
     (Page::Look, "Look", "theme dark light follow system color"),
 ];
 
-/// How far the system is with the question which app opens links.
-#[derive(Default)]
-struct DefaultApp {
-    opens: Option<Opens>,
-    work: Work,
-    /// Said under the button.
-    message: String,
-    answers: Option<mpsc::Receiver<Answer>>,
-    focused: bool,
-    refresh_pending: bool,
-}
-
-enum Answer {
-    Now(Opens),
-    Tried(anyhow::Result<Outcome>, Opens),
-}
-
-impl DefaultApp {
-    fn ask(
-        &mut self,
-        ctx: &egui::Context,
-        work: impl FnOnce() -> Answer + Send + 'static,
-    ) {
-        let (tell, answers) = mpsc::channel();
-        self.answers = Some(answers);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = tell.send(work());
-            ctx.request_repaint();
-        });
-    }
-
-    fn update(&mut self, ctx: &egui::Context) {
-        self.update_with(ctx, default_app::now);
-    }
-
-    fn update_with(
-        &mut self,
-        ctx: &egui::Context,
-        check: impl FnOnce() -> Opens + Send + 'static,
-    ) {
-        // Keep a refresh requested while the previous system call is still
-        // running.
-        let focused = ctx.input(|i| i.focused);
-        self.refresh_pending |= focused && !self.focused;
-        self.focused = focused;
-        if let Some(answers) = &self.answers {
-            match answers.try_recv() {
-                Ok(Answer::Now(opens)) => self.opens = Some(opens),
-                Ok(Answer::Tried(result, opens)) => {
-                    self.opens = Some(opens);
-                    let at = ctx.input(|i| i.time);
-                    (self.work, self.message) = match result {
-                        Ok(Outcome::Done) => {
-                            (Work::Ended { ok: true, at }, String::new())
-                        }
-                        Ok(Outcome::AskedSystem) => (
-                            Work::Idle,
-                            "Windows leaves this choice to you. In the page \
-                             that opened, choose Bear Torrent for .torrent \
-                             and MAGNET."
-                                .into(),
-                        ),
-                        Err(e) => (
-                            Work::Ended { ok: false, at },
-                            safety::clean(&format!("{e:#}.")),
-                        ),
-                    };
-                }
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.opens.get_or_insert_default();
-                    self.work = Work::Idle;
-                }
-            }
-            self.answers = None;
-        }
-        if self.refresh_pending || self.opens.is_none() {
-            self.refresh_pending = false;
-            self.ask(ctx, move || Answer::Now(check()));
-        }
-    }
-
-    fn show(&mut self, ui: &mut egui::Ui) {
-        self.update(ui.ctx());
-        let p = colors(ui);
-        egui::Grid::new("opens")
-            .num_columns(2)
-            .spacing([GAP_GROUP, 0.])
-            .min_row_height(LIST_ROW)
-            .show(ui, |ui| {
-                let opens = self.opens;
-                for (name, ours) in [
-                    ("Magnet links", opens.map(|o| o.magnet)),
-                    (".torrent files", opens.map(|o| o.torrent)),
-                ] {
-                    ui.label(name);
-                    match ours {
-                        Some(true) => {
-                            ui.colored_label(p.pass, "✓ open with Bear Torrent")
-                        }
-                        Some(false) => ui.colored_label(
-                            p.warn,
-                            "⚠ do not open with Bear Torrent",
-                        ),
-                        None => ui.colored_label(p.idle, "◐ checking…"),
-                    };
-                    ui.end_row();
-                }
-            });
-        ui.add_space(6.);
-        let done = self.opens.is_some_and(Opens::all);
-        if done && !matches!(self.work, Work::Ended { .. }) {
-            self.message.clear();
-            ui.weak("Bear Torrent is the default torrent app.");
-            // Ends the outcome of an earlier click.
-            self.work = Work::Idle;
-            return;
-        }
-        let words = [
-            "Make this the default torrent app",
-            "Changing…",
-            "Done",
-            "Not changed",
-        ];
-        if work_button(ui, &mut self.work, self.opens.is_some(), words) {
-            self.work = Work::Running;
-            self.message.clear();
-            self.ask(ui.ctx(), || {
-                let result = default_app::become_default();
-                Answer::Tried(result, default_app::now())
-            });
-        }
-        if !self.message.is_empty() {
-            let text = RichText::new(&self.message).color(p.text);
-            ui.add(egui::Label::new(text).wrap().selectable(true));
-        } else if cfg!(windows) && self.work == Work::Idle {
-            ui.weak(
-                "Windows may open its Default apps page, where you confirm \
-                 the choice.",
-            );
-        }
-    }
-}
-
 pub struct Settings {
     page: Page,
     search: String,
@@ -236,34 +91,38 @@ impl Settings {
         }
     }
 
+    fn columns(&mut self, ui: &mut egui::Ui, search: egui::Id) {
+        let height =
+            (ui.ctx().content_rect().height() - 130.).clamp(170., 270.);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(130.);
+                ui.set_height(height);
+                self.pages(ui, search);
+            });
+            ui.add_space(6.);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                egui::ScrollArea::vertical()
+                    .id_salt(format!("{:?}", self.page))
+                    .max_height(height)
+                    .auto_shrink(false)
+                    .show(ui, |ui| match self.page {
+                        Page::Network => self.network(ui),
+                        Page::Speed => self.speed(ui),
+                        Page::DefaultApp => self.default_app.show(ui),
+                        Page::Look => self.look(ui),
+                    });
+            });
+        });
+    }
+
     pub fn show(&mut self, ctx: &egui::Context) -> Result {
         let mut result = Result::default();
         let open = dialog(ctx, "settings", 600., |ui| {
             heading(ui, "Settings");
-            let height =
-                (ui.ctx().content_rect().height() - 130.).clamp(170., 270.);
             let search = egui::Id::unique("search settings");
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(130.);
-                    ui.set_height(height);
-                    self.pages(ui, search);
-                });
-                ui.add_space(6.);
-                ui.vertical(|ui| {
-                    ui.set_width(ui.available_width());
-                    egui::ScrollArea::vertical()
-                        .id_salt(format!("{:?}", self.page))
-                        .max_height(height)
-                        .auto_shrink(false)
-                        .show(ui, |ui| match self.page {
-                            Page::Network => self.network(ui),
-                            Page::Speed => self.speed(ui),
-                            Page::DefaultApp => self.default_app.show(ui),
-                            Page::Look => self.look(ui),
-                        });
-                });
-            });
+            self.columns(ui, search);
             let changed = self.values != self.before;
             let buttons = [("OK", true), ("Cancel", true), ("Apply", changed)];
             let clicked = dialog_buttons(ui, &buttons);
@@ -301,29 +160,32 @@ impl Settings {
         }
         ui.spacing_mut().item_spacing.y = 0.;
         for (page, name, _) in found {
-            let p = colors(ui);
-            let size = egui::vec2(ui.available_width(), MENU_ROW);
-            let (rect, row) =
-                ui.allocate_exact_size(size, egui::Sense::click());
-            let current = page == self.page;
-            let color = if current { p.on_selection } else { p.text };
-            if current {
-                ui.painter().rect_filled(rect, 0., p.selection);
-            } else if row.hovered() {
-                ui.painter().rect_filled(rect, 0., p.hover);
-            }
-            Columns::new(rect, &[]).text(ui, 0, name.into(), color);
-            row.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Tab, true, current, name)
-            });
-            if row.has_focus() {
-                let line = egui::Stroke::new(2., p.accent);
-                let inside = egui::StrokeKind::Inside;
-                ui.painter().rect_stroke(rect, 0., line, inside);
-            }
-            if row.clicked() {
-                self.page = page;
-            }
+            self.page_tab(ui, page, name);
+        }
+    }
+
+    fn page_tab(&mut self, ui: &mut egui::Ui, page: Page, name: &str) {
+        let p = colors(ui);
+        let size = egui::vec2(ui.available_width(), MENU_ROW);
+        let (rect, row) = ui.allocate_exact_size(size, egui::Sense::click());
+        let current = page == self.page;
+        let color = if current { p.on_selection } else { p.text };
+        if current {
+            ui.painter().rect_filled(rect, 0., p.selection);
+        } else if row.hovered() {
+            ui.painter().rect_filled(rect, 0., p.hover);
+        }
+        Columns::new(rect, &[]).text(ui, 0, name.into(), color);
+        row.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Tab, true, current, name)
+        });
+        if row.has_focus() {
+            let line = egui::Stroke::new(2., p.accent);
+            let inside = egui::StrokeKind::Inside;
+            ui.painter().rect_stroke(rect, 0., line, inside);
+        }
+        if row.clicked() {
+            self.page = page;
         }
     }
 
@@ -339,7 +201,12 @@ impl Settings {
                     [("Download", &mut limits.down), ("Upload", &mut limits.up)]
                 {
                     let label = ui.label(name);
-                    drop_down(ui, &label, 130., limit, &offered, |l| speed(*l));
+                    drop_down(
+                        ui,
+                        (&label, 130.),
+                        limit,
+                        (&offered, |l| speed(*l)),
+                    );
                     ui.end_row();
                 }
             });
@@ -359,7 +226,7 @@ impl Settings {
         });
     }
 
-    fn network(&mut self, ui: &mut egui::Ui) {
+    fn refresh_adapters(&mut self, ui: &egui::Ui) {
         let old = self
             .adapters_read
             .is_none_or(|t| t.elapsed() > Duration::from_secs(2));
@@ -382,6 +249,23 @@ impl Settings {
                 }
             }
         }
+    }
+
+    fn choices(&self) -> Vec<Choice> {
+        let mut offered = vec![Choice::Vpn];
+        let adapters = self.adapters.iter();
+        offered.extend(adapters.map(|a| Choice::Adapter(a.name.clone())));
+        for choice in [&self.before.choice, &self.values.choice] {
+            if !offered.contains(choice) && *choice != Choice::Any {
+                offered.push(choice.clone());
+            }
+        }
+        offered.push(Choice::Any);
+        offered
+    }
+
+    fn network(&mut self, ui: &mut egui::Ui) {
+        self.refresh_adapters(ui);
         if self.scan_failed {
             note(
                 ui,
@@ -393,35 +277,22 @@ impl Settings {
             ui.weak("Looking for network adapters…");
         }
         ui.ctx().request_repaint_after(Duration::from_secs(1));
-        let name = |choice: &Choice| match choice {
-            Choice::Vpn => "Only a VPN".into(),
-            Choice::Any => "Any network, even without a VPN".into(),
-            Choice::Adapter(name) => {
-                match self.adapters.iter().find(|a| a.name == *name) {
-                    Some(a) => {
-                        format!("Only {} · {}", safety::clean(&a.name), a.ip)
-                    }
-                    None => {
-                        format!("Only {} · not connected", safety::clean(name))
-                    }
-                }
-            }
-        };
-        let mut offered = vec![Choice::Vpn];
-        let adapters = self.adapters.iter();
-        offered.extend(adapters.map(|a| Choice::Adapter(a.name.clone())));
-        for choice in [&self.before.choice, &self.values.choice] {
-            if !offered.contains(choice) && *choice != Choice::Any {
-                offered.push(choice.clone());
-            }
-        }
-        offered.push(Choice::Any);
+        let offered = self.choices();
         ui.horizontal(|ui| {
             let label = ui.label("Connect through");
             let width = ui.available_width().min(290.);
             let choice = &mut self.values.choice;
-            drop_down(ui, &label, width, choice, &offered, name);
+            drop_down(
+                ui,
+                (&label, width),
+                choice,
+                (&offered, |c| network_name(c, &self.adapters)),
+            );
         });
+        self.explain_choice(ui);
+    }
+
+    fn explain_choice(&self, ui: &mut egui::Ui) {
         match self.values.choice {
             Choice::Vpn => ui.weak(
                 "Downloads never use your normal connection, and wait while \
@@ -445,39 +316,44 @@ impl Settings {
     }
 }
 
-#[test]
-fn default_app_refreshes_on_return_even_with_an_outstanding_query() {
-    for busy in [false, true] {
-        let ctx = egui::Context::default();
-        let (tx, rx) = mpsc::channel();
-        let mut app = DefaultApp {
-            opens: Some(Default::default()),
-            focused: true,
-            answers: busy.then_some(rx),
-            ..Default::default()
-        };
-        ctx.input_mut(|i| i.focused = false);
-        app.update_with(&ctx, || panic!("unexpected query on focus loss"));
-        assert!(!app.focused);
-        ctx.input_mut(|i| i.focused = true);
-        if busy {
-            app.update_with(&ctx, || panic!("must wait for existing query"));
-            assert!(app.refresh_pending);
-            tx.send(Answer::Now(Opens::default())).unwrap();
+fn network_name(choice: &Choice, adapters: &[Adapter]) -> String {
+    match choice {
+        Choice::Vpn => "Only a VPN".into(),
+        Choice::Any => "Any network, even without a VPN".into(),
+        Choice::Adapter(name) => {
+            match adapters.iter().find(|a| a.name == *name) {
+                Some(a) => {
+                    format!("Only {} · {}", safety::clean(&a.name), a.ip)
+                }
+                None => {
+                    format!("Only {} · not connected", safety::clean(name))
+                }
+            }
         }
-        app.update_with(&ctx, || Opens {
-            magnet: true,
-            torrent: true,
-        });
-        let refreshed = app
-            .answers
-            .take()
-            .unwrap()
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap();
-        assert!(matches!(refreshed,Answer::Now(result) if result.all()));
-        assert!(!app.refresh_pending);
-        app.update_with(&ctx, || panic!("duplicate query"));
-        assert!(app.answers.is_none());
     }
+}
+
+#[test]
+fn adapter_choices_keep_disconnected_and_unsaved_entries_without_duplicates() {
+    let named = |s: &str| Choice::Adapter(s.into());
+    let initial = Values {
+        limits: Limits::default(),
+        choice: named("offline"),
+        theme: egui::ThemePreference::System,
+    };
+    let mut settings = Settings::new(initial, Page::Network);
+    assert_eq!(
+        settings.choices(),
+        [Choice::Vpn, named("offline"), Choice::Any]
+    );
+    settings.values.choice = named("other");
+    assert_eq!(
+        settings.choices(),
+        [Choice::Vpn, named("offline"), named("other"), Choice::Any]
+    );
+    settings.values.choice = Choice::Any;
+    assert_eq!(
+        settings.choices(),
+        [Choice::Vpn, named("offline"), Choice::Any]
+    );
 }

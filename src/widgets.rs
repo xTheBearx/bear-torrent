@@ -4,7 +4,7 @@ use crate::{
     controls::{note, table_title, tick, Columns, Tone},
     safety::Risk,
     theme::{colors, LIST_ROW, TABLE_HEADER},
-    transfer::Review,
+    transfer::{Choice, Review, ReviewFile},
 };
 use eframe::egui::{self, RichText};
 use std::{collections::HashSet, num::NonZeroU32, path::Path};
@@ -95,28 +95,44 @@ pub fn shorten(text: &str, max: usize) -> String {
     format!("{start}…{rest}")
 }
 
-fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
-    let p = colors(ui);
-    let inside = egui::Frame::new()
-        .fill(p.panel)
-        .stroke(egui::Stroke::new(1., p.border));
-    inside.show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.;
-        let width = ui.available_width();
-        let mono = egui::TextStyle::Monospace.resolve(ui.style());
-        let letter = ui.painter().layout_no_wrap("0".into(), mono, p.text);
-        let row = |ui: &mut egui::Ui, height| {
-            let size = egui::vec2(width, height);
-            let (rect, response) =
-                ui.allocate_exact_size(size, egui::Sense::hover());
-            let tick =
-                egui::Rect::from_min_size(rect.min, egui::vec2(26., height));
-            let tick = tick.translate(egui::vec2(8., 0.));
-            let cells =
-                Columns::new(rect.with_min_x(rect.left() + 22.), &[90., 140.]);
-            (rect, response, tick, cells)
-        };
-        let (top, _, at, cells) = row(ui, TABLE_HEADER);
+struct FileTable {
+    width: f32,
+    fits: usize,
+}
+
+impl FileTable {
+    fn row(
+        &self,
+        ui: &mut egui::Ui,
+        height: f32,
+    ) -> (egui::Rect, egui::Response, egui::Rect, Columns) {
+        let size = egui::vec2(self.width, height);
+        let (rect, response) =
+            ui.allocate_exact_size(size, egui::Sense::hover());
+        let tick = egui::Rect::from_min_size(rect.min, egui::vec2(26., height));
+        let tick = tick.translate(egui::vec2(8., 0.));
+        let cells =
+            Columns::new(rect.with_min_x(rect.left() + 22.), &[90., 140.]);
+        (rect, response, tick, cells)
+    }
+
+    fn toggle_all(plan: &Review, skipped: &mut HashSet<usize>) {
+        if skipped.is_empty() {
+            skipped.extend(plan.files.iter().map(|f| f.id));
+        } else {
+            // From a partial choice, the first click chooses everything.
+            skipped.clear();
+        }
+    }
+
+    fn heading(
+        &self,
+        ui: &mut egui::Ui,
+        plan: &Review,
+        skipped: &mut HashSet<usize>,
+    ) -> Columns {
+        let p = colors(ui);
+        let (top, _, at, cells) = self.row(ui, TABLE_HEADER);
         ui.painter().rect_filled(top, 0., p.chrome);
         for (title, cell) in ["File", "Size", "Note"].into_iter().zip(&cells.0)
         {
@@ -129,16 +145,90 @@ fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
         );
         let every = tick(&mut inner, state, "", "All files");
         if every.on_hover_text("Choose all or none").clicked() {
-            // From a partial choice, the first click chooses everything.
-            let none = state == Some(true);
-            skipped.clear();
-            if none {
-                skipped.extend(plan.files.iter().map(|f| f.id));
-            }
+            Self::toggle_all(plan, skipped);
         }
         let line = egui::Stroke::new(1., p.border);
         ui.painter().hline(top.x_range(), top.bottom(), line);
-        let fits =
+        cells
+    }
+
+    fn file_row(
+        &self,
+        ui: &mut egui::Ui,
+        file: &ReviewFile,
+        skipped: &mut HashSet<usize>,
+    ) {
+        let wanted = !skipped.contains(&file.id);
+        let (rect, response, at, cells) = self.row(ui, LIST_ROW);
+        self.paint(ui, (rect, cells), file, wanted);
+        if let Some(why) = &file.conflict {
+            response.on_hover_text(format!("{}\n{why}", file.name));
+        } else {
+            response.on_hover_text(&file.name);
+        }
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(at));
+        if tick(&mut inner, Some(wanted), "", &file.name).clicked() {
+            if wanted {
+                skipped.insert(file.id);
+            } else {
+                skipped.remove(&file.id);
+            }
+        }
+    }
+
+    fn paint(
+        &self,
+        ui: &egui::Ui,
+        (rect, cells): (egui::Rect, Columns),
+        file: &ReviewFile,
+        wanted: bool,
+    ) {
+        let p = colors(ui);
+        let (note, color) = file_note(ui, file);
+        let over = ui.rect_contains_pointer(rect);
+        if over {
+            ui.painter().rect_filled(rect, 0., p.hover);
+        }
+        let shade = |c| match (wanted, over) {
+            (true, _) => c,
+            // Muted words are hard to read on this color.
+            (false, true) => p.text,
+            (false, false) => p.muted,
+        };
+        let name = RichText::new(shorten(&file.name, self.fits)).monospace();
+        cells.text(ui, 0, name, shade(p.name));
+        cells.text(ui, 1, size(file.len).into(), shade(p.text));
+        cells.text(ui, 2, note.into(), shade(color));
+    }
+}
+
+fn file_note(
+    ui: &egui::Ui,
+    file: &ReviewFile,
+) -> (&'static str, egui::Color32) {
+    let p = colors(ui);
+    match (file.risk, file.exists) {
+        _ if file.conflict.is_some() => ("⚠ File conflict", p.fail),
+        (Some(Risk::Disguised), _) => ("⚠ Disguised program", p.fail),
+        (Some(Risk::Program), _) => ("⚠ Program", p.warn),
+        (None, true) => ("Already here", p.muted),
+        (None, false) => ("", p.muted),
+    }
+}
+
+fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
+    let p = colors(ui);
+    let inside = egui::Frame::new()
+        .fill(p.panel)
+        .stroke(egui::Stroke::new(1., p.border));
+    inside.show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.;
+        let width = ui.available_width();
+        let mono = egui::TextStyle::Monospace.resolve(ui.style());
+        let letter = ui.painter().layout_no_wrap("0".into(), mono, p.text);
+        let mut table = FileTable { width, fits: 0 };
+        let cells = table.heading(ui, plan, skipped);
+        table.fits =
             ((cells.0[0].width() - 28.) / letter.size().x).max(12.) as usize;
         egui::ScrollArea::vertical()
             .id_salt("files")
@@ -146,49 +236,7 @@ fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
             .max_height((ui.available_height() - 2.).max(3. * LIST_ROW))
             .show_rows(ui, LIST_ROW, plan.files.len(), |ui, rows| {
                 for file in &plan.files[rows] {
-                    let (note, color) = match (file.risk, file.exists) {
-                        _ if file.conflict.is_some() => {
-                            ("⚠ File conflict", p.fail)
-                        }
-                        (Some(Risk::Disguised), _) => {
-                            ("⚠ Disguised program", p.fail)
-                        }
-                        (Some(Risk::Program), _) => ("⚠ Program", p.warn),
-                        (None, true) => ("Already here", p.muted),
-                        (None, false) => ("", p.muted),
-                    };
-                    let wanted = !skipped.contains(&file.id);
-                    let (rect, response, at, cells) = row(ui, LIST_ROW);
-                    let over = ui.rect_contains_pointer(rect);
-                    if over {
-                        ui.painter().rect_filled(rect, 0., p.hover);
-                    }
-                    let shade = |c| match (wanted, over) {
-                        (true, _) => c,
-                        // Muted words are hard to read on this color.
-                        (false, true) => p.text,
-                        (false, false) => p.muted,
-                    };
-                    let name =
-                        RichText::new(shorten(&file.name, fits)).monospace();
-                    cells.text(ui, 0, name, shade(p.name));
-                    cells.text(ui, 1, size(file.len).into(), shade(p.text));
-                    cells.text(ui, 2, note.into(), shade(color));
-                    if let Some(why) = &file.conflict {
-                        response.on_hover_text(format!("{}\n{why}", file.name));
-                    } else {
-                        response.on_hover_text(&file.name);
-                    }
-                    let mut inner =
-                        ui.new_child(egui::UiBuilder::new().max_rect(at));
-                    if tick(&mut inner, Some(wanted), "", &file.name).clicked()
-                    {
-                        if wanted {
-                            skipped.insert(file.id);
-                        } else {
-                            skipped.remove(&file.id);
-                        }
-                    }
+                    table.file_row(ui, file, skipped);
                 }
             });
     });
@@ -198,8 +246,7 @@ pub fn review_panel(
     ui: &mut egui::Ui,
     plan: &Review,
     folder: &Path,
-    overwrite: &mut bool,
-    skipped: &mut HashSet<usize>,
+    (overwrite, skipped): (&mut bool, &mut HashSet<usize>),
 ) {
     let choice = plan.choice(skipped);
     let mut facts = if skipped.is_empty() {
@@ -216,6 +263,14 @@ pub fn review_panel(
         ui.label("Save to");
         path_label(ui, folder);
     });
+
+    program_warning(ui, &choice);
+    capacity_warnings(ui, plan, &choice);
+    existing_warning(ui, &choice, overwrite);
+    file_table(ui, plan, skipped);
+}
+
+fn program_warning(ui: &mut egui::Ui, choice: &Choice) {
     if choice.disguised > 0 {
         let who = match choice.disguised {
             1 => "1 program is".into(),
@@ -234,6 +289,9 @@ pub fn review_panel(
         );
         note(ui, Tone::Warning, &text, None);
     }
+}
+
+fn capacity_warnings(ui: &mut egui::Ui, plan: &Review, choice: &Choice) {
     if let Some(free) = plan.free.filter(|free| *free < choice.needed) {
         let text = format!(
             "Not enough disk space: {} needed, {} free.",
@@ -249,6 +307,9 @@ pub fn review_panel(
         );
         note(ui, Tone::Warning, &text, None);
     }
+}
+
+fn existing_warning(ui: &mut egui::Ui, choice: &Choice, overwrite: &mut bool) {
     if choice.conflicts > 0 {
         let text = format!(
             "{} with conflicts. Deselect them or choose another folder.",
@@ -267,7 +328,6 @@ pub fn review_panel(
             *overwrite = !*overwrite;
         }
     }
-    file_table(ui, plan, skipped);
 }
 
 #[test]
@@ -288,4 +348,31 @@ fn only_offered_speeds_are_restored() {
     assert_eq!(saved_speed(None), None);
     assert_eq!(speed(NonZeroU32::new(250 * 1024)), "250 KiB/s");
     assert_eq!(speed(NonZeroU32::new(5 * MIB)), "5 MiB/s");
+}
+
+#[test]
+fn select_all_uses_original_ids_across_a_partial_review() {
+    let files = [7, 3, 11]
+        .map(|id| ReviewFile {
+            id,
+            name: format!("file {id}"),
+            len: 2,
+            needed: 2,
+            exists: false,
+            risk: None,
+            conflict: None,
+        })
+        .into();
+    let plan = Review {
+        files,
+        ..Default::default()
+    };
+    let mut skipped = HashSet::from([3]);
+    FileTable::toggle_all(&plan, &mut skipped);
+    assert!(skipped.is_empty());
+    FileTable::toggle_all(&plan, &mut skipped);
+    assert_eq!(skipped, HashSet::from([3, 7, 11]));
+    assert_eq!(plan.choice(&skipped).files, 0);
+    FileTable::toggle_all(&plan, &mut skipped);
+    assert_eq!(plan.choice(&skipped).files, 3);
 }

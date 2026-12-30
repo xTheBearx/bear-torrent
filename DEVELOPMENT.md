@@ -50,22 +50,29 @@ Open the resulting `.dmg` and drag Bear Torrent to Applications. The packaging s
 
 | Area | Responsibility |
 |---|---|
-| [Window](src/window.rs) | The event loop owns the client. [State](src/window/state.rs) handles the queue and duplicate ownership. Commands, preferences, dialogs and rendering live in separate modules. |
+| [Window](src/window.rs) | The event loop owns the client. [State](src/window/state.rs) handles the queue and duplicate ownership. [Menus](src/window/view/menus.rs) and keyboard shortcuts share the same [commands](src/window/commands.rs). |
 | [Desktop work](src/window/lifecycle.rs) | [Pending](src/background.rs) delivers list restoration, native picker results and adapter scans without waiting in a frame. The engine checks the connection choice again before publishing a scan result. |
-| [Transfers](src/transfer.rs) | Preparation checks the proposed files. Execution owns the engine handle and commands. [Progress](src/transfer/progress.rs) derives phase and command availability from `Activity`. Use those types in tests. The window formats names and units. |
+| [Transfers](src/transfer.rs) | [Preparation](src/transfer/preparation.rs) checks proposed files. The [worker](src/transfer/execution.rs) keeps the job, accepted selection and pause request across adapter changes. Each attempt owns its own engine handle. [Progress](src/transfer/progress.rs) derives phase and command availability from `Activity`. Use those types in tests. The window formats names and units. |
 | [Downloads](src/downloads.rs) | Selection and filtering share a visibility rule. Sorting uses numeric values before rounding. Table layout, details, action availability and presentation are separate. |
 | [Controls](src/controls.rs) | Shared buttons, fields, bars, dialogs, menus and display helpers use the same theme. |
-| [Persistence](src/list.rs) | A single writer serializes changes. [Shutdown](src/window/shutdown.rs) requests a final save and polls its acknowledgement before closing. A failed save can be retried. |
+| [Persistence](src/list.rs) | The [list writer](src/list/writer.rs) retries only the newest pending change for each torrent. [Shutdown](src/window/shutdown.rs) requests a final save and polls its acknowledgement before closing. A failed save can be retried. |
 
 The app distinguishes an unreadable list from an empty one and reports skipped entries while retaining their original error causes. The [diagnostic writer](src/diagnostics.rs) uses a bounded queue and rotates the log at 256 KiB. It may drop events if the queue fills or the disk is unavailable. Log only fixed operation names and error categories. Keep raw engine errors and any identifiers out of the logs.
 
 ## Source quality
 
 Use the [Bear code quality standard][standard] and the
-[shared checker][checker]. The initial baseline is zero required findings.
-Run the checker with its default limits and no exemptions. Review the
-recommendations separately. Keep Rust formatting at 80 columns using the
-checked-in `rustfmt.toml`. Format integration scripts at the same width.
+[shared checker][checker]. Keep **all three counts at zero**. The local
+runner with `--bear-design` uses `--parsers --fail-on advisory` so a required
+finding, recommendation or advisory stops the run. It uses the shared
+limits without a baseline or project exceptions. Without `--bear-design`,
+the runner performs the project checks only.
+
+Keep source files at 500 lines or fewer and lines at 80 characters. Use
+the checked-in `rustfmt.toml`. Aim for functions of at most 30 lines with
+up to four parameters, three levels of nesting and complexity up to ten.
+Extract a task with its own inputs and outcome when a function grows.
+Keep related state together, such as a transfer’s selection and handles.
 
 With a trusted Bear Design checkout alongside this project, install its
 parser dependencies in your Python environment once. Then run both the
@@ -88,6 +95,13 @@ text and warning state from one snapshot in [the status bar](src/window/status.r
 When editing [transfer preparation](src/transfer/preparation.rs), preserve
 the disk recheck after review. A newly appeared file must never be treated
 as an approved overwrite merely because the number of files stayed the same.
+
+Use [disk review tests](src/transfer/preparation/tests.rs) for selection and
+conflict rules. [Loopback tests](src/transfer/tests.rs) verify downloads
+against local seeds. The [v2 fixtures](src/transfer_v2_tests.rs) share
+local test data with the [metadata tests](src/transfer/v2_metadata.rs) and
+[restart tests](src/transfer/v2_review.rs). Exercise a missing adapter,
+cancellation and recovery when changing the transfer lifecycle.
 
 [standard]: https://github.com/xTheBearx/bear-design/blob/e16ef15/CODE_QUALITY.md
 [checker]: https://github.com/xTheBearx/bear-design/blob/e16ef15/CHECKS.md

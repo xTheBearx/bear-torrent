@@ -32,10 +32,11 @@ fn exercise(open: impl Fn(Vec<String>), ctx: &eframe::egui::Context) {
 }
 
 #[cfg(target_os = "macos")]
-fn exercise(
-    open: impl Fn(Vec<String>) + Send + Sync + 'static,
-    ctx: &eframe::egui::Context,
-) {
+use launch::exercise;
+
+#[cfg(target_os = "macos")]
+mod launch {
+    use super::{macos, FILE, MAGNET};
     use objc2::{msg_send, MainThreadMarker};
     use objc2_app_kit::NSApplication;
     use objc2_foundation::{NSArray, NSString, NSURL};
@@ -79,13 +80,18 @@ fn exercise(
         }
     }
 
-    let events = EventLoop::new().unwrap();
-    let app =
-        NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
-    let original = app.delegate().unwrap();
-    macos::on_open(open).unwrap();
-    assert!(std::ptr::eq(&*original, &*app.delegate().unwrap()));
-    deliver(MAGNET);
-    macos::ready(ctx);
-    events.run_app(&mut Launch).unwrap();
+    pub(super) fn exercise(
+        open: impl Fn(Vec<String>) + Send + Sync + 'static,
+        ctx: &eframe::egui::Context,
+    ) {
+        let events = EventLoop::new().unwrap();
+        let app =
+            NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+        let original = app.delegate().unwrap();
+        macos::on_open(open).unwrap();
+        assert!(std::ptr::eq(&*original, &*app.delegate().unwrap()));
+        deliver(MAGNET);
+        macos::ready(ctx);
+        events.run_app(&mut Launch).unwrap();
+    }
 }

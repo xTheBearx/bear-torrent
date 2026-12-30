@@ -148,9 +148,8 @@ pub fn bold(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).font(FontId::new(size, semibold()))
 }
 
-pub fn install(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
-    let faces: [(&str, &[u8], FontFamily); 3] = [
+fn faces() -> [(&'static str, &'static [u8], FontFamily); 3] {
+    [
         (
             "inter",
             include_bytes!("../assets/fonts/Inter-Regular.otf"),
@@ -166,11 +165,15 @@ pub fn install(ctx: &egui::Context) {
             include_bytes!("../assets/fonts/JetBrainsMonoNL-Regular.ttf"),
             FontFamily::Monospace,
         ),
-    ];
+    ]
+}
+
+pub fn install(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
     // Keep the built-in faces for symbols the others lack.
     let symbols = fonts.families[&FontFamily::Proportional].clone();
     fonts.families.insert(semibold(), symbols);
-    for (name, bytes, family) in faces {
+    for (name, bytes, family) in faces() {
         fonts
             .font_data
             .insert(name.into(), Arc::new(FontData::from_static(bytes)));
@@ -212,7 +215,10 @@ fn apply(style: &mut egui::Style, p: &Palette) {
     style.interaction.selectable_labels = false;
     style.interaction.tooltip_delay = 0.5;
 
-    let v = &mut style.visuals;
+    apply_colors(&mut style.visuals, p);
+}
+
+fn apply_colors(v: &mut egui::Visuals, p: &Palette) {
     v.panel_fill = p.window;
     v.window_fill = p.panel;
     v.window_stroke = Stroke::new(LINE, p.border);
@@ -226,7 +232,10 @@ fn apply(style: &mut egui::Style, p: &Palette) {
     v.selection.bg_fill = p.selection;
     v.selection.stroke = Stroke::new(LINE, p.on_selection);
     v.disabled_alpha = 0.4;
-    let w = &mut v.widgets;
+    apply_widgets(&mut v.widgets, p);
+}
+
+fn apply_widgets(w: &mut egui::style::Widgets, p: &Palette) {
     for (state, fill, line) in [
         (&mut w.noninteractive, p.panel, p.border),
         (&mut w.inactive, p.button, p.button_border),

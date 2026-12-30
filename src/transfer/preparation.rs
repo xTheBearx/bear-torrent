@@ -113,6 +113,48 @@ fn used_space(meta: &std::fs::Metadata) -> u64 {
     meta.len()
 }
 
+fn inspect_file(
+    base: &Path,
+    file: &Wanted,
+    folders: &mut HashSet<PathBuf>,
+    preview: bool,
+) -> Result<ReviewFile> {
+    let Wanted { id, path, len } = file;
+    let (meta, conflict) = match safety::check_disk(base, path, *len, folders) {
+        Ok(meta) => (meta, None),
+        Err(e) if preview => (None, Some(safety::clean(&format!("{e:#}")))),
+        Err(e) => return Err(e),
+    };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Ok(ReviewFile {
+        id: *id,
+        needed: len - meta.as_ref().map_or(0, |m| used_space(m).min(*len)),
+        name: path.display().to_string(),
+        len: *len,
+        exists: meta.is_some(),
+        conflict,
+        risk: safety::risk(&name),
+    })
+}
+
+fn review_priority(file: &ReviewFile) -> (bool, u8) {
+    (
+        file.conflict.is_none(),
+        match file.risk {
+            Some(Risk::Disguised) => 0,
+            Some(Risk::Program) => 1,
+            None => 2,
+        },
+    )
+}
+
+fn available_space(base: &Path) -> Option<u64> {
+    // Ask the closest existing parent if the folder is missing.
+    base.ancestors()
+        .find(|p| p.is_dir())
+        .and_then(system::free_space)
+}
+
 /// Check the files against the disk. Paths are relative to the download folder.
 fn review(
     base: &Path,
@@ -122,51 +164,25 @@ fn review(
 ) -> Result<Review> {
     let mut folders = HashSet::new();
     let mut r = Review {
-        // Ask the closest existing parent if the folder is missing.
-        free: base
-            .ancestors()
-            .find(|p| p.is_dir())
-            .and_then(system::free_space),
+        free: available_space(base),
         most,
         ..Default::default()
     };
-    for Wanted { id, path, len } in files {
+    for file in files {
         // All torrent paths have already passed check_paths. Before selection
         // show conflicts on individual rows. Afterwards check only outputs,
         // aborting before the engine opens anything if any of them conflict.
-        if accepted.is_some_and(|skipped| skipped.contains(id)) {
+        if accepted.is_some_and(|skipped| skipped.contains(&file.id)) {
             continue;
         }
-        let (meta, conflict) =
-            match safety::check_disk(base, path, *len, &mut folders) {
-                Ok(meta) => (meta, None),
-                Err(e) if accepted.is_none() => {
-                    (None, Some(safety::clean(&format!("{e:#}"))))
-                }
-                Err(e) => return Err(e),
-            };
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        r.files.push(ReviewFile {
-            id: *id,
-            needed: len - meta.as_ref().map_or(0, |m| used_space(m).min(*len)),
-            name: path.display().to_string(),
-            len: *len,
-            exists: meta.is_some(),
-            conflict,
-            risk: safety::risk(&name),
-        });
+        r.files.push(inspect_file(
+            base,
+            file,
+            &mut folders,
+            accepted.is_none(),
+        )?);
     }
-    // Put what needs attention where it will be seen.
-    r.files.sort_by_key(|f| {
-        (
-            f.conflict.is_none(),
-            match f.risk {
-                Some(Risk::Disguised) => 0,
-                Some(Risk::Program) => 1,
-                None => 2,
-            },
-        )
-    });
+    r.files.sort_by_key(review_priority);
     Ok(r)
 }
 
@@ -224,219 +240,180 @@ async fn wait_for_choice(
     None
 }
 
-/// None means the user stopped the transfer while reviewing the files.
-pub(super) async fn prepare(
-    engine: &Engine,
-    job: &mut Job,
-    found: ListOnlyResponse,
-    paused: bool,
-    rx: &mut mpsc::UnboundedReceiver<Action>,
-    tx: &watch::Sender<Progress>,
-) -> Result<Option<Prepared>> {
-    let folder = &job.folder;
-    let torrent = Arc::new(Torrent {
-        hash: found.info_hash.as_string(),
-        bytes: found.torrent_bytes.to_vec(),
-    });
-    let title = safety::clean(&found.info.name().unwrap_or_default());
-    let files = Arc::new(wanted_files(&found)?);
-    let look = |accepted: Option<HashSet<usize>>| {
-        let (folder, files) = (folder.to_path_buf(), files.clone());
-        let most = engine.most_files();
+pub(super) struct Inspection<'a> {
+    pub engine: &'a Engine,
+    pub job: &'a mut Job,
+    pub paused: bool,
+    pub rx: &'a mut mpsc::UnboundedReceiver<Action>,
+    pub tx: &'a watch::Sender<Progress>,
+}
+
+struct Listing {
+    torrent: Arc<Torrent>,
+    title: String,
+    files: Arc<Vec<Wanted>>,
+}
+
+impl Listing {
+    fn new(found: &ListOnlyResponse) -> Result<Self> {
+        let torrent = Arc::new(Torrent {
+            hash: found.info_hash.as_string(),
+            bytes: found.torrent_bytes.to_vec(),
+        });
+        let title = safety::clean(&found.info.name().unwrap_or_default());
+        let files = Arc::new(wanted_files(found)?);
+        Ok(Self {
+            torrent,
+            title,
+            files,
+        })
+    }
+}
+
+impl Inspection<'_> {
+    async fn look(
+        &self,
+        listing: &Listing,
+        accepted: Option<HashSet<usize>>,
+    ) -> Result<Review> {
+        let folder = self.job.folder.clone();
+        let files = listing.files.clone();
+        let most = self.engine.most_files();
         tokio::task::spawn_blocking(move || {
             review(&folder, &files, most, accepted.as_ref())
         })
-    };
-    let mut plan = Arc::new(look(job.accepted.clone()).await??);
-    let skipped = match &job.accepted {
-        Some(skipped) => skipped.clone(),
-        None => {
-            tx.send_replace(Progress {
-                activity: Activity::Review,
-                title: title.clone(),
-                total: plan.choice(&HashSet::new()).bytes,
-                review: Some(plan.clone()),
-                torrent: Some(torrent.clone()),
-                ..Default::default()
-            });
-            let Some(skipped) = wait_for_choice(rx).await else {
-                return Ok(None);
-            };
-            let checked = look(Some(skipped.clone())).await??;
-            checked.check_existing(&plan)?;
-            plan = Arc::new(checked);
-            job.accepted = Some(skipped.clone());
-            skipped
+        .await?
+    }
+
+    async fn approve(
+        &mut self,
+        listing: &Listing,
+    ) -> Result<Option<Arc<Review>>> {
+        let plan =
+            Arc::new(self.look(listing, self.job.accepted.clone()).await?);
+        if self.job.accepted.is_some() {
+            return Ok(Some(plan));
         }
-    };
-    let choice = plan.validated_choice(&skipped)?;
-    tx.send_modify(|p| {
-        p.started = true;
-        p.activity = Activity::Starting { paused };
-        p.review = None;
-        p.total = choice.bytes;
-        p.title = title;
-        p.torrent = Some(torrent);
-    });
-    let mut peers = found.seen_peers;
-    peers.extend(job.peer);
-    let chosen: HashSet<_> = files
-        .iter()
-        .map(|f| f.id)
-        .filter(|id| !skipped.contains(id))
-        .collect();
-    let partial = chosen.len() < files.len();
-    let output = folder.join(&found.output_folder);
-    let options = AddTorrentOptions {
-        paused,
-        overwrite: choice.existing > 0,
-        output_folder: Some(
-            output
-                .to_str()
-                .context(
-                    "the folder's name contains characters that cannot be used",
-                )?
-                .into(),
-        ),
-        only_files: partial.then(|| chosen.iter().copied().collect()),
-        storage_factory: partial.then(|| {
-            Partial {
-                chosen: Arc::new(chosen.clone()),
-                folder: folder.to_path_buf(),
-            }
-            .boxed()
-        }),
-        initial_peers: Some(peers),
-        ..Default::default()
-    };
-    Ok(Some(Prepared {
-        input: AddTorrent::from_bytes(found.torrent_bytes),
-        options,
-        #[cfg(windows)]
-        paths: files
+        self.tx.send_replace(Progress {
+            activity: Activity::Review,
+            title: listing.title.clone(),
+            total: plan.choice(&HashSet::new()).bytes,
+            review: Some(plan.clone()),
+            torrent: Some(listing.torrent.clone()),
+            ..Default::default()
+        });
+        let Some(skipped) = wait_for_choice(self.rx).await else {
+            return Ok(None);
+        };
+
+        let checked = self.look(listing, Some(skipped.clone())).await?;
+        checked.check_existing(&plan)?;
+        self.job.accepted = Some(skipped);
+        Ok(Some(Arc::new(checked)))
+    }
+
+    fn start(&self, listing: Listing, bytes: u64) -> Arc<Vec<Wanted>> {
+        let paused = self.paused;
+        let Listing {
+            title,
+            torrent,
+            files,
+        } = listing;
+        self.tx.send_modify(|p| {
+            p.started = true;
+            p.activity = Activity::Starting { paused };
+            p.review = None;
+            p.total = bytes;
+            p.title = title;
+            p.torrent = Some(torrent);
+        });
+        files
+    }
+
+    /// None means the user stopped the transfer while reviewing the files.
+    pub(super) async fn prepare(
+        mut self,
+        mut found: ListOnlyResponse,
+    ) -> Result<Option<Prepared>> {
+        let listing = Listing::new(&found)?;
+        let Some(plan) = self.approve(&listing).await? else {
+            return Ok(None);
+        };
+        let skipped = self
+            .job
+            .accepted
+            .as_ref()
+            .context("missing file selection")?;
+        let choice = plan.validated_choice(skipped)?;
+        let files = self.start(listing, choice.bytes);
+        let chosen: HashSet<_> = files
             .iter()
-            .filter(|f| chosen.contains(&f.id))
-            .map(|f| folder.join(&f.path))
-            .collect(),
-        chosen,
-    }))
+            .map(|f| f.id)
+            .filter(|id| !skipped.contains(id))
+            .collect();
+
+        let partial = chosen.len() < files.len();
+        let options = self.options(&mut found, &chosen, &choice, partial)?;
+        Ok(Some(self.build(found, options, chosen, &files)))
+    }
+
+    fn build(
+        &self,
+        found: ListOnlyResponse,
+        options: AddTorrentOptions,
+        chosen: HashSet<usize>,
+        _files: &[Wanted],
+    ) -> Prepared {
+        Prepared {
+            input: AddTorrent::from_bytes(found.torrent_bytes),
+            options,
+            #[cfg(windows)]
+            paths: _files
+                .iter()
+                .filter(|f| chosen.contains(&f.id))
+                .map(|f| self.job.folder.join(&f.path))
+                .collect(),
+            chosen,
+        }
+    }
+
+    fn output_folder(&self, found: &ListOnlyResponse) -> Result<String> {
+        let output = self.job.folder.join(&found.output_folder);
+        Ok(output
+            .to_str()
+            .context(
+                "the folder's name contains characters that cannot be used",
+            )?
+            .into())
+    }
+
+    fn options(
+        &self,
+        found: &mut ListOnlyResponse,
+        chosen: &HashSet<usize>,
+        choice: &Choice,
+        partial: bool,
+    ) -> Result<AddTorrentOptions> {
+        let folder = &self.job.folder;
+        let mut peers = std::mem::take(&mut found.seen_peers);
+        peers.extend(self.job.peer);
+        Ok(AddTorrentOptions {
+            paused: self.paused,
+            overwrite: choice.existing > 0,
+            output_folder: Some(self.output_folder(found)?),
+            only_files: partial.then(|| chosen.iter().copied().collect()),
+            storage_factory: partial.then(|| {
+                Partial {
+                    chosen: Arc::new(chosen.clone()),
+                    folder: folder.to_path_buf(),
+                }
+                .boxed()
+            }),
+            initial_peers: Some(peers),
+            ..Default::default()
+        })
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    fn wanted(id: usize, path: &str, len: u64) -> Wanted {
-        Wanted {
-            id,
-            path: path.into(),
-            len,
-        }
-    }
-
-    #[test]
-    fn only_previously_reported_files_can_be_overwritten() {
-        let dir = tempfile::tempdir().unwrap();
-        let files = [wanted(1, "known", 1), wanted(3, "new", 1)];
-        fs::write(dir.path().join("known"), b"a").unwrap();
-        let initial = review(dir.path(), &files, None, None).unwrap();
-        fs::write(dir.path().join("new"), b"b").unwrap();
-        let recheck = |skip: HashSet<usize>| {
-            review(dir.path(), &files, None, Some(&skip))
-                .unwrap()
-                .check_existing(&initial)
-        };
-        recheck([3].into()).unwrap();
-        // Replacing one known file with one unknown file keeps the count
-        // unchanged. The original torrent IDs must match as well.
-        fs::remove_file(dir.path().join("known")).unwrap();
-        let error = recheck(HashSet::new()).unwrap_err();
-        assert!(error.is::<safety::Blocked>());
-    }
-
-    #[test]
-    fn transfer_limit_applies_only_to_selected_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let files = [wanted(2, "a", 1), wanted(4, "b", 2)];
-        let plan = review(dir.path(), &files, Some(1), None).unwrap();
-        assert!(plan.validated_choice(&HashSet::new()).is_err());
-        assert_eq!(plan.validated_choice(&[2].into()).unwrap().bytes, 2);
-        assert!(plan.validated_choice(&[2, 4].into()).is_err());
-    }
-
-    #[tokio::test]
-    async fn review_requires_begin_and_stops_on_disconnect() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        tx.send(Action::Pause).unwrap();
-        tx.send(Action::Begin([1, 5].into())).unwrap();
-        tx.send(Action::Resume).unwrap();
-        drop(tx);
-        assert_eq!(wait_for_choice(&mut rx).await, Some([1, 5].into()));
-        assert_eq!(wait_for_choice(&mut rx).await, None);
-    }
-
-    #[test]
-    fn review_counts_existing_files_and_space() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("a"), vec![1; 100_000]).unwrap();
-        let r = review(
-            dir.path(),
-            &[wanted(0, "a", 100_000), wanted(1, "sub/b.exe", 50_000)],
-            None,
-            None,
-        )
-        .unwrap();
-        // Programs come first.
-        assert_eq!(
-            (r.files[0].risk, r.files[0].exists),
-            (Some(Risk::Program), false)
-        );
-        assert!(r.files[1].exists);
-        let choice =
-            |skipped: &[usize]| r.choice(&skipped.iter().copied().collect());
-        let expect = |files, bytes, needed, existing, programs| Choice {
-            files,
-            bytes,
-            needed,
-            existing,
-            programs,
-            ..Default::default()
-        };
-        assert_eq!(choice(&[]), expect(2, 150_000, 50_000, 1, 1));
-        assert_eq!(choice(&[0]), expect(1, 50_000, 50_000, 0, 1));
-        assert_eq!(choice(&[1]), expect(1, 100_000, 0, 1, 0));
-        assert_eq!(choice(&[0, 1]), Choice::default());
-        assert!(r.free.is_some());
-        let missing =
-            review(&dir.path().join("x/y"), &[wanted(0, "a", 10)], None, None)
-                .unwrap();
-        let all = missing.choice(&HashSet::new());
-        assert_eq!((all.existing, all.needed), (0, 10));
-        assert!(missing.free.is_some());
-    }
-
-    #[test]
-    fn risk_counts_include_only_selected_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let r = review(
-            dir.path(),
-            &[
-                wanted(0, "setup.exe", 1),
-                wanted(1, "movie.mp4.exe", 2),
-                wanted(2, "movie.mp4", 3),
-            ],
-            None,
-            None,
-        )
-        .unwrap();
-        let counts = |skipped: &[usize]| {
-            let c = r.choice(&skipped.iter().copied().collect());
-            (c.programs, c.disguised)
-        };
-        assert_eq!(counts(&[]), (1, 1));
-        assert_eq!(counts(&[1]), (1, 0));
-        assert_eq!(counts(&[0]), (0, 1));
-        assert_eq!(counts(&[0, 1]), (0, 0));
-    }
-}
+mod tests;

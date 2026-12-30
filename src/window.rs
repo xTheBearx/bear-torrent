@@ -41,13 +41,16 @@ mod tests;
 mod view;
 
 use crate::background::Pending;
-use commands::Command;
+use commands::{Appearance, Command, SystemAction};
 use dialogs::Dialog;
 use lifecycle::{Pick, Startup};
+
 pub use preferences::Saved;
 use shutdown::Shutdown;
+
 #[cfg(test)]
 use state::duplicates;
+
 #[cfg(test)]
 use view::review_block;
 
@@ -110,7 +113,14 @@ impl Client {
         links: Vec<String>,
         incoming: mpsc::Receiver<Vec<String>>,
     ) -> Self {
-        let mut client = Self {
+        let mut client = Self::empty(engine, incoming);
+        client.store = store;
+        client.open(links);
+        client
+    }
+
+    fn empty(engine: Engine, incoming: mpsc::Receiver<Vec<String>>) -> Self {
+        Self {
             engine,
             page: Page::Add,
             items: Vec::new(),
@@ -120,7 +130,7 @@ impl Client {
             picker: None,
             opening: None,
             shutdown: Shutdown::Idle,
-            store,
+            store: None,
             source: String::new(),
             waiting: VecDeque::new(),
             incoming,
@@ -137,11 +147,10 @@ impl Client {
             focused: Arc::new(AtomicBool::new(true)),
             theme: ThemePreference::Dark,
             zoom: 1.,
-        };
-        client.open(links);
-        client
+        }
     }
 }
+
 fn table_id() -> egui::Id {
     egui::Id::unique("table of downloads")
 }

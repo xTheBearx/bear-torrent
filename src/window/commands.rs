@@ -5,9 +5,9 @@ use super::*;
 /// Everything in the menus.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Command {
-    OpenFile,
+    System(SystemAction),
+    Appearance(Appearance),
     AddLink,
-    Quit,
     Do(Ask),
     /// Pause or resume.
     Run,
@@ -16,25 +16,68 @@ pub(super) enum Command {
     Downloads,
     Add,
     Back,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Appearance {
     Theme(ThemePreference),
     Larger,
     Smaller,
     Normal,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum SystemAction {
+    OpenFile,
+    Quit,
     Settings(settings::Page),
     Help,
     About,
     Diagnostics,
 }
 
-impl Command {
-    pub(super) fn keys(self) -> Option<KeyboardShortcut> {
-        use egui::gui_zoom::kb_shortcuts as zoom;
+impl SystemAction {
+    fn keys(self) -> Option<KeyboardShortcut> {
         let ctrl = |key| Some(KeyboardShortcut::new(Modifiers::COMMAND, key));
         let only = |key| Some(KeyboardShortcut::new(Modifiers::NONE, key));
         match self {
             Self::OpenFile => ctrl(Key::O),
-            Self::AddLink => ctrl(Key::L),
             Self::Quit => ctrl(Key::Q),
+            Self::Settings(settings::Page::Network) => ctrl(Key::Comma),
+            Self::Help => only(Key::F1),
+            _ => None,
+        }
+    }
+}
+
+impl Appearance {
+    fn keys(self) -> Option<KeyboardShortcut> {
+        use egui::gui_zoom::kb_shortcuts as zoom;
+        match self {
+            // The window toolkit acts on these three itself.
+            Self::Larger => Some(zoom::ZOOM_IN),
+            Self::Smaller => Some(zoom::ZOOM_OUT),
+            Self::Normal => Some(zoom::ZOOM_RESET),
+            _ => None,
+        }
+    }
+}
+
+impl Command {
+    fn local_keys(self) -> Option<KeyboardShortcut> {
+        let only = |key| Some(KeyboardShortcut::new(Modifiers::NONE, key));
+        match self {
+            Self::Do(Ask::Show) => only(Key::Enter),
+            Self::Do(Ask::Remove) => only(Key::Delete),
+            Self::Run => only(Key::Space),
+            _ => None,
+        }
+    }
+
+    pub(super) fn keys(self) -> Option<KeyboardShortcut> {
+        let ctrl = |key| Some(KeyboardShortcut::new(Modifiers::COMMAND, key));
+        match self {
+            Self::AddLink => ctrl(Key::L),
             Self::SelectAll => ctrl(Key::A),
             Self::Filter => ctrl(Key::F),
             Self::Downloads => ctrl(Key::Num1),
@@ -42,16 +85,9 @@ impl Command {
             Self::Back => {
                 Some(KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft))
             }
-            Self::Settings(settings::Page::Network) => ctrl(Key::Comma),
-            Self::Help => only(Key::F1),
-            Self::Do(Ask::Show) => only(Key::Enter),
-            Self::Do(Ask::Remove) => only(Key::Delete),
-            Self::Run => only(Key::Space),
-            // The window toolkit acts on these three itself.
-            Self::Larger => Some(zoom::ZOOM_IN),
-            Self::Smaller => Some(zoom::ZOOM_OUT),
-            Self::Normal => Some(zoom::ZOOM_RESET),
-            _ => None,
+            Self::Appearance(action) => action.keys(),
+            Self::System(action) => action.keys(),
+            _ => self.local_keys(),
         }
     }
 }
@@ -116,7 +152,9 @@ impl Client {
             Command::Do(Ask::Show) if !list => Err("Its details are shown."),
             Command::Do(_) => self.offers().any,
             Command::Run => self.offers().run.2,
-            Command::Diagnostics if self.data_directory.is_none() => {
+            Command::System(SystemAction::Diagnostics)
+                if self.data_directory.is_none() =>
+            {
                 Err("No data folder is available.")
             }
             Command::SelectAll | Command::Filter if !list => {
@@ -132,38 +170,51 @@ impl Client {
             return;
         }
         match command {
-            Command::OpenFile => {
-                self.page = Page::Add;
-                self.pick(ctx, Pick::Torrent);
-            }
             Command::AddLink | Command::Add => {
                 self.page = Page::Add;
                 self.focus_source = true;
-            }
-            Command::Quit => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
             }
             Command::Do(ask) => self.act_on_chosen(ask, ctx),
             Command::Run => self.act_on_chosen(self.offers().run.0, ctx),
             Command::SelectAll => self.table.select_all(&self.items),
             Command::Filter => self.focus_filter = true,
             Command::Downloads | Command::Back => self.page = Page::List,
-            Command::Theme(theme) => self.set_theme(theme, ctx),
-            Command::Larger => egui::gui_zoom::zoom_in(ctx),
-            Command::Smaller => egui::gui_zoom::zoom_out(ctx),
-            Command::Normal => ctx.set_zoom_factor(1.),
-            Command::Settings(page) => {
-                let values = Values {
-                    limits: self.limits,
-                    choice: self.choice.clone(),
-                    theme: self.theme,
-                };
-                self.dialog =
-                    Dialog::Settings(Box::new(Settings::new(values, page)));
+            Command::Appearance(action) => self.adjust_view(action, ctx),
+            Command::System(action) => self.system_action(action, ctx),
+        }
+    }
+
+    fn adjust_view(&mut self, action: Appearance, ctx: &egui::Context) {
+        match action {
+            Appearance::Theme(theme) => self.set_theme(theme, ctx),
+            Appearance::Larger => egui::gui_zoom::zoom_in(ctx),
+            Appearance::Smaller => egui::gui_zoom::zoom_out(ctx),
+            Appearance::Normal => ctx.set_zoom_factor(1.),
+        }
+    }
+
+    fn settings(&mut self, page: settings::Page) {
+        let values = Values {
+            limits: self.limits,
+            choice: self.choice.clone(),
+            theme: self.theme,
+        };
+        self.dialog = Dialog::Settings(Box::new(Settings::new(values, page)));
+    }
+
+    fn system_action(&mut self, action: SystemAction, ctx: &egui::Context) {
+        match action {
+            SystemAction::OpenFile => {
+                self.page = Page::Add;
+                self.pick(ctx, Pick::Torrent);
             }
-            Command::Help => self.dialog = Dialog::Help,
-            Command::About => self.dialog = Dialog::About,
-            Command::Diagnostics => {
+            SystemAction::Quit => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+            }
+            SystemAction::Settings(page) => self.settings(page),
+            SystemAction::Help => self.dialog = Dialog::Help,
+            SystemAction::About => self.dialog = Dialog::About,
+            SystemAction::Diagnostics => {
                 if let Some(folder) = self.data_directory.clone() {
                     self.show_folder(ctx, folder);
                 }
@@ -188,6 +239,30 @@ impl Client {
         self.set_theme(values.theme, ctx);
     }
 
+    fn dispatch_shortcuts(&mut self, ctx: &egui::Context, free: bool) {
+        let mut commands = vec![
+            Command::System(SystemAction::OpenFile),
+            Command::AddLink,
+            Command::System(SystemAction::Quit),
+            Command::Filter,
+            Command::Downloads,
+            Command::Add,
+            Command::Back,
+            Command::System(SystemAction::Settings(settings::Page::Network)),
+            Command::System(SystemAction::Help),
+        ];
+        if free {
+            commands.extend([Command::SelectAll, Command::Run]);
+            commands.extend([Command::Do(Ask::Show), Command::Do(Ask::Remove)]);
+        }
+        for command in commands {
+            let keys = command.keys();
+            if keys.is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k))) {
+                self.run(command, ctx);
+            }
+        }
+    }
+
     /// The keys of every command, and Esc.
     pub(super) fn shortcuts(&mut self, ui: &egui::Ui) {
         let ctx = ui.ctx();
@@ -201,27 +276,7 @@ impl Client {
         // Keys that also do something in a field or on a button.
         let focus = ctx.memory(|m| m.focused());
         let free = focus.is_none() || focus == Some(table_id());
-        let mut commands = vec![
-            Command::OpenFile,
-            Command::AddLink,
-            Command::Quit,
-            Command::Filter,
-            Command::Downloads,
-            Command::Add,
-            Command::Back,
-            Command::Settings(settings::Page::Network),
-            Command::Help,
-        ];
-        if free {
-            commands.extend([Command::SelectAll, Command::Run]);
-            commands.extend([Command::Do(Ask::Show), Command::Do(Ask::Remove)]);
-        }
-        for command in commands {
-            let keys = command.keys();
-            if keys.is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k))) {
-                self.run(command, ctx);
-            }
-        }
+        self.dispatch_shortcuts(ctx, free);
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             if focus == Some(filter_id()) && !self.table.filter.is_empty() {
                 self.table.filter.clear();
@@ -236,4 +291,53 @@ impl Client {
             ctx.set_zoom_factor((ctx.zoom_factor() * zoom).clamp(0.5, 3.));
         }
     }
+}
+
+#[cfg(test)]
+fn press_delete(client: &mut Client, free: bool) {
+    let ctx = egui::Context::default();
+    let key = egui::Event::Key {
+        key: Key::Delete,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let input = egui::RawInput {
+        events: vec![key],
+        ..Default::default()
+    };
+    ctx.run_ui(input, |ui| client.dispatch_shortcuts(ui.ctx(), free))
+        .drop_without_applying_deltas();
+}
+
+#[tokio::test]
+async fn delete_shortcut_is_reserved_for_the_editor_while_typing() {
+    let mut client = super::tests::client(None, &[]);
+    client.items.push(Item::fake(1, Phase::Complete, true));
+    client.page = Page::List;
+    client.table.select(1);
+    press_delete(&mut client, false);
+    assert_eq!(client.items.len(), 1);
+    press_delete(&mut client, true);
+    assert!(client.items.is_empty());
+}
+
+#[test]
+fn settings_and_zoom_list_the_shortcuts_they_handle() {
+    use egui::gui_zoom::kb_shortcuts as zoom;
+    let settings = |page| Command::System(SystemAction::Settings(page)).keys();
+    assert_eq!(
+        settings(settings::Page::Network),
+        Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma))
+    );
+    assert_eq!(settings(settings::Page::DefaultApp), None);
+    assert_eq!(
+        Command::Appearance(Appearance::Normal).keys(),
+        Some(zoom::ZOOM_RESET)
+    );
+    assert_eq!(
+        Command::Do(Ask::Remove).keys(),
+        Some(KeyboardShortcut::new(Modifiers::NONE, Key::Delete))
+    );
 }

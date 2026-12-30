@@ -13,6 +13,21 @@ pub(super) enum Dialog {
 }
 
 impl Client {
+    fn closing_message(&self, ui: &mut egui::Ui) {
+        ui.label(bold("Close during a download?", BODY));
+        if self.store.is_none() {
+            ui.label(
+                "The download list is unavailable. Changes will be lost \
+                     when you close.",
+            );
+        } else {
+            ui.label(
+                "Bear Torrent will save the list before closing. Active \
+                     downloads resume next time you open the app.",
+            );
+        }
+    }
+
     pub(super) fn close_question(&mut self, ctx: &egui::Context) {
         if self.closing != Closing::Asking {
             return;
@@ -22,18 +37,7 @@ impl Client {
             return;
         }
         let open = dialog(ctx, "closing", 360., |ui| {
-            ui.label(bold("Close during a download?", BODY));
-            if self.store.is_none() {
-                ui.label(
-                    "The download list is unavailable. Changes will be lost \
-                     when you close.",
-                );
-            } else {
-                ui.label(
-                    "Bear Torrent will save the list before closing. Active \
-                     downloads resume next time you open the app.",
-                );
-            }
+            self.closing_message(ui);
             ui.add_space(6.);
             let clicked = dialog_buttons(
                 ui,
@@ -69,6 +73,7 @@ impl Client {
         }
     }
 }
+
 /// Both return true when they close.
 fn help(ctx: &egui::Context) -> bool {
     let mut close = false;

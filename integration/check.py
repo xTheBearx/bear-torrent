@@ -13,7 +13,14 @@ from vendor import CHECK_ERRORS, ROOT, verify
 def commands(platform, libraries, bear_design=None):
     if bear_design is not None:
         checker = bear_design / "tools" / "check_standard.py"
-        yield [sys.executable, str(checker), ".", "--parsers"]
+        yield [
+            sys.executable,
+            str(checker),
+            ".",
+            "--parsers",
+            "--fail-on",
+            "advisory",
+        ]
     yield [sys.executable, "integration/test_checks.py"]
     yield ["cargo", "fmt", "--check", "-p", "bear-torrent"]
     yield [
@@ -29,6 +36,11 @@ def commands(platform, libraries, bear_design=None):
     if libraries:
         packages = [arg for name in libraries for arg in ("-p", name)]
         yield ["cargo", "test", "--locked", "--lib", *packages]
+    yield from desktop_commands(platform)
+
+
+def desktop_commands(platform):
+    """Test the desktop integration available on the host."""
     if platform == "linux":
         yield ["bash", "integration/test-linux.sh"]
     elif platform == "win32":
@@ -51,7 +63,7 @@ def main():
     parser.add_argument(
         "--bear-design",
         type=Path,
-        help="Also run the Bear source checks from this trusted checkout",
+        help="Fail on any Bear source finding using this trusted checkout",
     )
     args = parser.parse_args()
     design = args.bear_design.resolve() if args.bear_design else None

@@ -37,29 +37,43 @@ pub fn details(ui: &mut Ui, item: &Item, p: &Progress) {
     if p.total == 0 {
         return;
     }
+    cards(ui, p);
+    completion_bar(ui, p);
+    facts(ui, item, p);
+}
+
+fn speed(p: &Progress) -> (String, String) {
+    match (&p.rates, p.finished) {
+        (Some(r), false) => {
+            let left = r.left.as_ref().map(|l| format!("{l} left"));
+            (format!("{:.2} MiB/s", r.down), left.unwrap_or_default())
+        }
+        _ => (
+            "—".into(),
+            if p.finished { "nothing left to do" } else { "" }.into(),
+        ),
+    }
+}
+
+fn cards(ui: &mut Ui, p: &Progress) {
     let color = state_color(ui, p.phase());
     ui.horizontal(|ui| {
         let width = ((ui.available_width() - 2. * GAP) / 3.)
             .clamp(120., 1.6 * CARD_MIN);
         let detail = format!("{} of {}", size(p.bytes), size(p.total));
-        card(ui, width, color, "Downloaded", &percent(p), &detail);
+        card(ui, width, color, ["Downloaded", &percent(p), &detail]);
         let idle = colors(ui).idle;
-        let (down, left) = match (&p.rates, p.finished) {
-            (Some(r), false) => {
-                let left = r.left.as_ref().map(|l| format!("{l} left"));
-                (format!("{:.2} MiB/s", r.down), left.unwrap_or_default())
-            }
-            _ => (
-                "—".into(),
-                if p.finished { "nothing left to do" } else { "" }.into(),
-            ),
-        };
+        let (down, left) = speed(p);
         let busy = if p.rates.is_some() { color } else { idle };
-        card(ui, width, busy, "Speed", &down, &left);
+        card(ui, width, busy, ["Speed", &down, &left]);
         let up = p.rates.as_ref().map(|r| format!("now {:.2} MiB/s", r.up));
         let up = up.unwrap_or_default();
-        card(ui, width, busy, "Uploaded", &size(p.uploaded), &up);
+        card(ui, width, busy, ["Uploaded", &size(p.uploaded), &up]);
     });
+}
+
+fn completion_bar(ui: &mut Ui, p: &Progress) {
+    let color = state_color(ui, p.phase());
     let bar = egui::vec2(ui.available_width(), 6.);
     let (bar, response) = ui.allocate_exact_size(bar, Sense::hover());
     let part = part(p).unwrap_or(0.);
@@ -69,6 +83,9 @@ pub fn details(ui: &mut Ui, item: &Item, p: &Progress) {
         info.value = Some(f64::from(part));
         info
     });
+}
+
+fn facts(ui: &mut Ui, item: &Item, p: &Progress) {
     egui::Grid::new("facts")
         .num_columns(2)
         .spacing([GAP_GROUP, 2.])

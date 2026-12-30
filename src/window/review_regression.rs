@@ -10,12 +10,14 @@ fn client(dir: &std::path::Path) -> Client {
     c.page = Page::List;
     c
 }
+
 fn change(item: &mut Item, change: impl FnOnce(&mut Progress)) {
     let task = item.task.as_mut().unwrap();
     let mut data = task.progress.borrow().clone();
     change(&mut data);
     task.progress = tokio::sync::watch::channel(data).1;
 }
+
 #[tokio::test]
 async fn late_magnet_preserves_the_running_download() {
     let d = tempfile::tempdir().unwrap();
@@ -46,6 +48,7 @@ async fn late_magnet_preserves_the_running_download() {
     assert!(disk[0].skipped.contains(&7));
     assert!(disk[0].should_go_on());
 }
+
 #[tokio::test]
 async fn filtering_limits_bulk_removal_to_visible_rows() {
     let d = tempfile::tempdir().unwrap();
@@ -76,6 +79,7 @@ async fn filtering_limits_bulk_removal_to_visible_rows() {
     assert_eq!(disk[0].id, 1);
     assert!(disk[0].should_go_on());
 }
+
 #[tokio::test]
 async fn bulk_pause_skips_checking_files_in_either_order() {
     let d = tempfile::tempdir().unwrap();
@@ -134,6 +138,7 @@ fn duplicate_lookup_is_linear_for_distinct_rows() {
             self.0 == other.0
         }
     }
+
     impl Eq for Key<'_> {}
     impl Hash for Key<'_> {
         fn hash<H: Hasher>(&self, h: &mut H) {
@@ -146,6 +151,10 @@ fn duplicate_lookup_is_linear_for_distinct_rows() {
     let rows = (0..5_000).map(|id| (Key(id, &comparisons), id, true));
     assert!(duplicates(rows).is_empty());
     assert!(comparisons.get() < 5_000 * 10);
+}
+
+#[test]
+fn accepted_download_wins_over_pending_duplicates() {
     let rows = [
         ("a", 1, false),
         ("a", 2, false),
@@ -184,6 +193,7 @@ async fn retry_failed_pause_save_on_exit() {
         "a pause must survive a recovered storage outage"
     );
 }
+
 #[tokio::test]
 async fn failed_removal_is_visible_or_retried() {
     let d = tempfile::tempdir().unwrap();

@@ -242,9 +242,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn verifying_and_sharing_preserve_intent_and_selected_byte_counts() {
-        let mut stats = TorrentStats {
+    fn checking_stats() -> TorrentStats {
+        TorrentStats {
             state: State::Initializing { paused: false },
             file_progress: vec![],
             error: None,
@@ -253,7 +252,12 @@ mod tests {
             total_bytes: 100,
             finished: false,
             live: None,
-        };
+        }
+    }
+
+    #[test]
+    fn verifying_and_sharing_preserve_intent_and_selected_byte_counts() {
+        let mut stats = checking_stats();
         let chosen = HashSet::from([0, 2]);
         let mut p = Progress {
             total: 40,

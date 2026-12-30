@@ -68,31 +68,62 @@ fn check_name(name: &str, windows: bool) -> Result<()> {
         Blocked("a file name in this torrent is too long.".into())
     );
     if windows {
-        // Windows treats these as devices, other drives, hidden streams,
-        // special folders or a different file from the one named.
-        let stem = name.split('.').next().unwrap_or(name).trim_end();
-        let stem = stem.to_uppercase();
-        let numbered = |prefix| {
-            stem.strip_prefix(prefix).is_some_and(|n: &str| {
-                n.chars().count() == 1
-                    && n.contains(|c: char| "123456789¹²³".contains(c))
-            })
-        };
-        let device = matches!(
-            &*stem,
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || numbered("COM")
-            || numbered("LPT");
-        ensure!(
-            !device
-                && !name.contains(['<', '>', ':', '"', '|', '?', '*'])
-                && !name.ends_with(['.', ' '])
-                && !name.contains(".{"),
-            Blocked(format!(
-                "Windows cannot safely save a file named “{shown}”."
-            ))
-        );
+        check_windows_name(name, &shown)?;
     }
+    Ok(())
+}
+
+fn check_windows_name(name: &str, shown: &str) -> Result<()> {
+    // Windows treats these as devices, other drives, hidden streams,
+    // special folders or a different file from the one named.
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_uppercase();
+    let numbered = |prefix| {
+        stem.strip_prefix(prefix).is_some_and(|n: &str| {
+            n.chars().count() == 1
+                && n.contains(|c: char| "123456789¹²³".contains(c))
+        })
+    };
+    let device =
+        matches!(&*stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+            || numbered("COM")
+            || numbered("LPT");
+    ensure!(
+        !device
+            && !name.contains(['<', '>', ':', '"', '|', '?', '*'])
+            && !name.ends_with(['.', ' '])
+            && !name.contains(".{"),
+        Blocked(format!(
+            "Windows cannot safely save a file named “{shown}”."
+        ))
+    );
+    Ok(())
+}
+
+fn path_key(parts: &[String], windows: bool) -> String {
+    let path = parts.join("/");
+    // Windows and macOS would save A.txt and a.txt to the same file.
+    if windows || cfg!(target_os = "macos") {
+        path.to_lowercase()
+    } else {
+        path
+    }
+}
+
+fn check_parts(parts: &[String], windows: bool) -> Result<()> {
+    ensure!(!parts.is_empty(), Blocked("a file has no name.".into()));
+    for part in parts {
+        check_name(part, windows)?;
+    }
+    // In a home folder these are settings, some of which run at login.
+    ensure!(
+        !parts[0].starts_with('.'),
+        Blocked(format!(
+            "“{}” would be a hidden file or folder, which can change your \
+                 settings.",
+            clean(&parts[0])
+        ))
+    );
     Ok(())
 }
 
@@ -103,30 +134,10 @@ pub fn check_paths(paths: &[Vec<String>], windows: bool) -> Result<()> {
         paths.len() <= MAX_FILES,
         Blocked(format!("this torrent has more than {MAX_FILES} files."))
     );
-    let key = |parts: &[String]| {
-        let path = parts.join("/");
-        // Windows and macOS would save A.txt and a.txt to the same file.
-        if windows || cfg!(target_os = "macos") {
-            path.to_lowercase()
-        } else {
-            path
-        }
-    };
+    let key = |parts: &[String]| path_key(parts, windows);
     let mut files = HashSet::new();
     for parts in paths {
-        ensure!(!parts.is_empty(), Blocked("a file has no name.".into()));
-        for part in parts {
-            check_name(part, windows)?;
-        }
-        // In a home folder these are settings, some of which run at login.
-        ensure!(
-            !parts[0].starts_with('.'),
-            Blocked(format!(
-                "“{}” would be a hidden file or folder, which can change your \
-                 settings.",
-                clean(&parts[0])
-            ))
-        );
+        check_parts(parts, windows)?;
         ensure!(
             files.insert(key(parts)),
             Blocked(format!(
@@ -159,15 +170,12 @@ pub fn most_open_files() -> usize {
     limit.saturating_sub(SPARE).try_into().unwrap_or(usize::MAX)
 }
 
-/// Check one destination without following links. Share only successful parent
-/// checks between files in a single review, never across different reviews.
-pub fn check_disk(
+fn check_parents(
     base: &Path,
     path: &Path,
-    len: u64,
     folders: &mut HashSet<PathBuf>,
-) -> Result<Option<std::fs::Metadata>> {
-    let shown = clean(&path.display().to_string());
+    shown: &str,
+) -> Result<()> {
     for parent in path.ancestors().skip(1) {
         if parent.as_os_str().is_empty() || folders.contains(parent) {
             continue;
@@ -189,23 +197,45 @@ pub fn check_disk(
         }
         folders.insert(parent.to_path_buf());
     }
+    Ok(())
+}
+
+fn check_existing(
+    meta: &std::fs::Metadata,
+    len: u64,
+    shown: &str,
+) -> Result<()> {
+    // Writing through a link would change a file somewhere else.
+    ensure!(
+        meta.is_file(),
+        Blocked(format!(
+            "“{shown}” already exists and is not a normal file."
+        ))
+    );
+    // An unfinished download is never larger than the real file.
+    ensure!(
+        meta.len() <= len,
+        Blocked(format!(
+            "“{shown}” already exists and is a different, larger \
+                     file. Move it or choose another folder."
+        ))
+    );
+    Ok(())
+}
+
+/// Check one destination without following links. Share only successful parent
+/// checks between files in a single review, never across different reviews.
+pub fn check_disk(
+    base: &Path,
+    path: &Path,
+    len: u64,
+    folders: &mut HashSet<PathBuf>,
+) -> Result<Option<std::fs::Metadata>> {
+    let shown = clean(&path.display().to_string());
+    check_parents(base, path, folders, &shown)?;
     match base.join(path).symlink_metadata() {
         Ok(meta) => {
-            // Writing through a link would change a file somewhere else.
-            ensure!(
-                meta.is_file(),
-                Blocked(format!(
-                    "“{shown}” already exists and is not a normal file."
-                ))
-            );
-            // An unfinished download is never larger than the real file.
-            ensure!(
-                meta.len() <= len,
-                Blocked(format!(
-                    "“{shown}” already exists and is a different, larger \
-                     file. Move it or choose another folder."
-                ))
-            );
+            check_existing(&meta, len, &shown)?;
             Ok(Some(meta))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -213,83 +243,83 @@ pub fn check_disk(
     }
 }
 
+const PROGRAMS: &[&str] = &[
+    // Windows
+    "exe",
+    "com",
+    "scr",
+    "pif",
+    "bat",
+    "cmd",
+    "ps1",
+    "psm1",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "hta",
+    "msi",
+    "msp",
+    "msix",
+    "appx",
+    "appinstaller",
+    "cpl",
+    "dll",
+    "sys",
+    "reg",
+    "lnk",
+    "url",
+    "inf",
+    "scf",
+    "chm",
+    "jar",
+    "gadget",
+    "application",
+    "library-ms",
+    "search-ms",
+    "settingcontent-ms",
+    "msc",
+    "xll",
+    "one",
+    "diagcab",
+    "rdp",
+    // Documents with macros
+    "docm",
+    "dotm",
+    "xlsm",
+    "xltm",
+    "xlam",
+    "pptm",
+    "potm",
+    "ppam",
+    "ppsm",
+    // Linux and macOS
+    "sh",
+    "bash",
+    "run",
+    "desktop",
+    "appimage",
+    "deb",
+    "rpm",
+    "flatpakref",
+    "snap",
+    "py",
+    "pl",
+    "command",
+    "app",
+    "dmg",
+    "pkg",
+    "apk",
+];
+const HARMLESS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "mkv", "avi", "mov",
+    "webm", "wmv", "mp3", "flac", "ogg", "wav", "m4a", "pdf", "epub", "txt",
+    "nfo", "srt", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "rar",
+    "7z", "iso", "html",
+];
 pub fn risk(name: &str) -> Option<Risk> {
-    const PROGRAMS: &[&str] = &[
-        // Windows
-        "exe",
-        "com",
-        "scr",
-        "pif",
-        "bat",
-        "cmd",
-        "ps1",
-        "psm1",
-        "vbs",
-        "vbe",
-        "js",
-        "jse",
-        "wsf",
-        "wsh",
-        "hta",
-        "msi",
-        "msp",
-        "msix",
-        "appx",
-        "appinstaller",
-        "cpl",
-        "dll",
-        "sys",
-        "reg",
-        "lnk",
-        "url",
-        "inf",
-        "scf",
-        "chm",
-        "jar",
-        "gadget",
-        "application",
-        "library-ms",
-        "search-ms",
-        "settingcontent-ms",
-        "msc",
-        "xll",
-        "one",
-        "diagcab",
-        "rdp",
-        // Documents with macros
-        "docm",
-        "dotm",
-        "xlsm",
-        "xltm",
-        "xlam",
-        "pptm",
-        "potm",
-        "ppam",
-        "ppsm",
-        // Linux and macOS
-        "sh",
-        "bash",
-        "run",
-        "desktop",
-        "appimage",
-        "deb",
-        "rpm",
-        "flatpakref",
-        "snap",
-        "py",
-        "pl",
-        "command",
-        "app",
-        "dmg",
-        "pkg",
-        "apk",
-    ];
-    const HARMLESS: &[&str] = &[
-        "jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "mkv", "avi", "mov",
-        "webm", "wmv", "mp3", "flac", "ogg", "wav", "m4a", "pdf", "epub",
-        "txt", "nfo", "srt", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-        "zip", "rar", "7z", "iso", "html",
-    ];
     let name = name.trim_end_matches(['.', ' ']).to_lowercase();
     if name == "desktop.ini" {
         return Some(Risk::Program);
@@ -375,6 +405,10 @@ mod tests {
             assert!(error.is::<Blocked>(), "{error}");
             assert!(!error.to_string().chars().any(deceptive));
         }
+    }
+
+    #[test]
+    fn windows_device_names_are_blocked() {
         for bad in [
             "C:evil.exe",
             "a.txt:hidden",
@@ -390,6 +424,10 @@ mod tests {
         ] {
             assert!(check_paths(&paths(&["ok", bad]), true).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn path_collisions_and_excess_file_counts_are_blocked() {
         assert!(check_paths(&paths(&["r/A", "r/a"]), true).is_err());
         assert!(check_paths(&paths(&["r/a/b", "r/a"]), false).is_err());
         assert!(

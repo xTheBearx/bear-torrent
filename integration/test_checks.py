@@ -164,7 +164,15 @@ class LocalCheckTests(unittest.TestCase):
         plan = list(commands("linux", [], design))
         checker = design / "tools" / "check_standard.py"
         self.assertEqual(
-            plan[0], [sys.executable, str(checker), ".", "--parsers"]
+            plan[0],
+            [
+                sys.executable,
+                str(checker),
+                ".",
+                "--parsers",
+                "--fail-on",
+                "advisory",
+            ],
         )
         self.assertEqual(plan[1:], list(commands("linux", [])))
 

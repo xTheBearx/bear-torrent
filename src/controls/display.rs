@@ -22,13 +22,12 @@ pub enum Tone {
     Danger,
 }
 
-/// Something that needs attention, and at the right what puts it right.
-pub fn note(ui: &mut Ui, tone: Tone, text: &str, button: Option<&str>) -> bool {
-    let p = colors(ui);
-    let (fill, edge, color, sign) = match tone {
-        Tone::Warning => (p.chosen_bg, p.chosen, p.on_chosen, "⚠"),
-        Tone::Danger => (p.panel, p.fail, p.fail, "✕"),
-    };
+fn note_text(
+    ui: &Ui,
+    text: &str,
+    color: Color32,
+    button: Option<&str>,
+) -> (std::sync::Arc<egui::Galley>, f32) {
     let all = ui.available_width();
     let wide = button.map_or(0., |b| width_of(ui, b) + 20.);
     let gap = if button.is_some() { GAP_GROUP } else { 0. };
@@ -39,24 +38,15 @@ pub fn note(ui: &mut Ui, tone: Tone, text: &str, button: Option<&str>) -> bool {
             (all - 20. - 18. - gap - wide).max(80.),
             egui::TextStyle::Body,
         );
-    let inside =
-        words
-            .size()
-            .y
-            .max(if button.is_some() { LIST_ROW } else { 0. });
-    let size = egui::vec2(all, inside + 14.);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
-    let edge = line(edge);
-    ui.painter().rect(rect, 0., fill, edge, StrokeKind::Inside);
-    let top = rect.center().y - words.size().y / 2.;
-    let left = rect.left() + 10.;
-    let font = FontId::proportional(BODY);
-    let start = egui::Align2::LEFT_TOP;
-    ui.painter()
-        .text(egui::pos2(left, top), start, sign, font, color);
-    ui.painter()
-        .galley(egui::pos2(left + 18., top), words, color);
+    (words, wide)
+}
+
+fn note_button(
+    ui: &mut Ui,
+    rect: Rect,
+    wide: f32,
+    button: Option<&str>,
+) -> bool {
     button.is_some_and(|button| {
         let at = egui::pos2(
             rect.right() - 10. - wide,
@@ -69,18 +59,40 @@ pub fn note(ui: &mut Ui, tone: Tone, text: &str, button: Option<&str>) -> bool {
     })
 }
 
-/// One figure at a glance, with the color of its state at the left edge.
-pub fn card(
-    ui: &mut Ui,
-    width: f32,
-    color: Color32,
-    title: &str,
-    figure: &str,
-    detail: &str,
-) {
+fn note_sign(ui: &Ui, position: egui::Pos2, sign: &str, color: Color32) {
+    let font = FontId::proportional(BODY);
+    ui.painter()
+        .text(position, egui::Align2::LEFT_TOP, sign, font, color);
+}
+
+/// Something that needs attention, and at the right what puts it right.
+pub fn note(ui: &mut Ui, tone: Tone, text: &str, button: Option<&str>) -> bool {
     let p = colors(ui);
-    let size = egui::vec2(width, CARD_HEIGHT);
+    let (fill, edge, color, sign) = match tone {
+        Tone::Warning => (p.chosen_bg, p.chosen, p.on_chosen, "⚠"),
+        Tone::Danger => (p.panel, p.fail, p.fail, "✕"),
+    };
+    let (words, wide) = note_text(ui, text, color, button);
+    let inside =
+        words
+            .size()
+            .y
+            .max(if button.is_some() { LIST_ROW } else { 0. });
+    let size = egui::vec2(ui.available_width(), inside + 14.);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    let edge = line(edge);
+    ui.painter().rect(rect, 0., fill, edge, StrokeKind::Inside);
+    let top = rect.center().y - words.size().y / 2.;
+    let left = rect.left() + 10.;
+    note_sign(ui, egui::pos2(left, top), sign, color);
+    ui.painter()
+        .galley(egui::pos2(left + 18., top), words, color);
+    note_button(ui, rect, wide, button)
+}
+
+fn card_frame(ui: &Ui, rect: Rect, color: Color32) {
+    let p = colors(ui);
     let painter = ui.painter();
     painter.rect(rect, 4., p.panel, line(p.border), StrokeKind::Inside);
     let edge = rect.with_max_x(rect.left() + CARD_EDGE);
@@ -90,6 +102,19 @@ pub fn card(
         ..Default::default()
     };
     painter.rect_filled(edge, round, color);
+}
+
+/// One figure at a glance, with the color of its state at the left edge.
+pub fn card(
+    ui: &mut Ui,
+    width: f32,
+    color: Color32,
+    [title, figure, detail]: [&str; 3],
+) {
+    let p = colors(ui);
+    let size = egui::vec2(width, CARD_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    card_frame(ui, rect, color);
     let inner = rect.shrink2(egui::vec2(14., 6.));
     let row = |top: f32, height: f32| {
         let top = inner.top() + top;

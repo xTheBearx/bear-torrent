@@ -84,33 +84,81 @@ fn pass(
     let part = path.join("part");
     fs::write(&part, serde_json::to_vec(links)?)?;
     fs::rename(part, &ready)?;
+    Ok(wait_for_delivery(path, &ready, patience))
+}
+
+fn wait_for_delivery(path: &Path, ready: &Path, patience: Duration) -> bool {
     let began = Instant::now();
     loop {
         if path.join("sent").exists() {
-            return Ok(true);
+            return true;
         }
         if path.join("failed").exists() {
-            return Ok(false);
+            return false;
         }
         if began.elapsed() >= patience {
             // Withdraw an unclaimed request. If the watcher just claimed it,
             // give the queue operation a moment to publish its result.
-            if fs::remove_file(&ready).is_ok()
+            if fs::remove_file(ready).is_ok()
                 || began.elapsed() >= patience + Duration::from_secs(1)
             {
-                return Ok(false);
+                return false;
             }
         }
         std::thread::sleep(Duration::from_millis(25));
     }
 }
 
+fn watch_sender(path: &Path) -> Option<File> {
+    let marker = path.join("waiting");
+    let Ok(waiting) = File::options().write(true).open(&marker) else {
+        return None;
+    };
+    match waiting.try_lock() {
+        Ok(()) => {
+            // The sender quit. Leave unrelated files alone.
+            drop(waiting);
+            let _ = fs::remove_file(path.join("links"));
+            let _ = fs::remove_file(marker);
+            let _ = fs::remove_dir(path);
+            return None;
+        }
+        Err(TryLockError::WouldBlock) => {}
+        Err(TryLockError::Error(_)) => return None,
+    }
+
+    Some(waiting)
+}
+
+fn deliver_one(path: &Path, tell: &impl Fn(Vec<String>) -> bool) -> bool {
+    let Some(_waiting) = watch_sender(path) else {
+        return true;
+    };
+    let claimed = path.join("delivering");
+    if fs::rename(path.join("links"), &claimed).is_err() {
+        return true; // Withdrawn by the sender.
+    }
+    let mut bytes = Vec::new();
+    let read = File::open(&claimed)
+        .and_then(|f| f.take(LARGEST + 1).read_to_end(&mut bytes));
+    let links = read
+        .ok()
+        .filter(|&len| len as u64 <= LARGEST)
+        .and_then(|_| serde_json::from_slice(&bytes).ok());
+    let delivered = links.map(tell);
+    let result = if delivered == Some(true) {
+        "sent"
+    } else {
+        "failed"
+    };
+    let _ = fs::rename(claimed, path.join(result));
+    delivered != Some(false)
+}
+
 impl Owner {
-    /// Return false if the window has closed. Acknowledgement follows
-    /// enqueueing.
-    fn deliver(&self, tell: &impl Fn(Vec<String>) -> bool) -> bool {
+    fn requests(&self) -> Vec<PathBuf> {
         let Ok(entries) = fs::read_dir(&self.inbox) else {
-            return true;
+            return Vec::new();
         };
         let mut found: Vec<_> = entries
             .flatten()
@@ -124,46 +172,13 @@ impl Owner {
         found.sort_by_key(|p| {
             p.join("links").metadata().and_then(|m| m.modified()).ok()
         });
-        for path in found {
-            let marker = path.join("waiting");
-            let Ok(waiting) = File::options().write(true).open(&marker) else {
-                continue;
-            };
-            match waiting.try_lock() {
-                Ok(()) => {
-                    // The sender quit. Leave unrelated files alone.
-                    drop(waiting);
-                    let _ = fs::remove_file(path.join("links"));
-                    let _ = fs::remove_file(marker);
-                    let _ = fs::remove_dir(&path);
-                    continue;
-                }
-                Err(TryLockError::WouldBlock) => {}
-                Err(TryLockError::Error(_)) => continue,
-            }
-            let claimed = path.join("delivering");
-            if fs::rename(path.join("links"), &claimed).is_err() {
-                continue; // Withdrawn by the sender.
-            }
-            let mut bytes = Vec::new();
-            let read = File::open(&claimed)
-                .and_then(|f| f.take(LARGEST + 1).read_to_end(&mut bytes));
-            let links = read
-                .ok()
-                .filter(|&len| len as u64 <= LARGEST)
-                .and_then(|_| serde_json::from_slice(&bytes).ok());
-            let delivered = links.map(tell);
-            let result = if delivered == Some(true) {
-                "sent"
-            } else {
-                "failed"
-            };
-            let _ = fs::rename(claimed, path.join(result));
-            if delivered == Some(false) {
-                return false;
-            }
-        }
-        true
+        found
+    }
+
+    /// Return false if the window has closed. Acknowledgement follows
+    /// enqueueing.
+    fn deliver(&self, tell: &impl Fn(Vec<String>) -> bool) -> bool {
+        self.requests().iter().all(|path| deliver_one(path, tell))
     }
 
     pub fn watch(self, tell: impl Fn(Vec<String>) -> bool + Send + 'static) {
@@ -208,6 +223,18 @@ mod tests {
         ));
     }
 
+    fn wait_for_new_request(inbox: &Path, stale: &Path) {
+        let began = Instant::now();
+        while !fs::read_dir(inbox)
+            .unwrap()
+            .flatten()
+            .any(|e| e.path() != stale && e.path().join("links").exists())
+        {
+            assert!(began.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn startup_delivers_live_requests_and_ignores_abandoned_ones() {
         let dir = tempfile::tempdir().unwrap();
@@ -224,15 +251,7 @@ mod tests {
             pass(&send_to, &["new.torrent".into()], Duration::from_secs(5))
                 .unwrap()
         });
-        let began = Instant::now();
-        while !fs::read_dir(&inbox)
-            .unwrap()
-            .flatten()
-            .any(|e| e.path() != stale && e.path().join("links").exists())
-        {
-            assert!(began.elapsed() < Duration::from_secs(3));
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_new_request(&inbox, &stale);
         let Start::First(Some(owner)) = start(dir.path(), &[], Duration::ZERO)
         else {
             panic!()

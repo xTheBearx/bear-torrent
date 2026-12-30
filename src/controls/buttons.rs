@@ -45,6 +45,25 @@ pub enum Work {
     },
 }
 
+fn filled(ui: &mut Ui, text: String, color: Color32) {
+    let p = colors(ui);
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        for state in [&mut w.inactive, &mut w.hovered] {
+            state.weak_bg_fill = color;
+            state.bg_stroke = line(color);
+        }
+        let _ = ui.button(RichText::new(text).color(p.on_state));
+    });
+}
+
+fn running_button(ui: &mut Ui, now: f64, running: &str) {
+    ui.ctx().request_repaint_after_secs(0.11);
+    // The half circle turns.
+    let turn = ["◐", "◓", "◑", "◒"][(now / 0.11) as usize % 4];
+    ui.add_enabled(false, egui::Button::new(format!("{turn} {running}")));
+}
+
 pub fn work_button(
     ui: &mut Ui,
     work: &mut Work,
@@ -54,25 +73,9 @@ pub fn work_button(
     let [idle, running, done, failed] = words;
     let p = colors(ui);
     let now = ui.input(|i| i.time);
-    let filled = |ui: &mut Ui, text: String, color: Color32| {
-        ui.scope(|ui| {
-            let w = &mut ui.visuals_mut().widgets;
-            for state in [&mut w.inactive, &mut w.hovered] {
-                state.weak_bg_fill = color;
-                state.bg_stroke = line(color);
-            }
-            let _ = ui.button(RichText::new(text).color(p.on_state));
-        });
-    };
     match *work {
         Work::Running => {
-            ui.ctx().request_repaint_after_secs(0.11);
-            // The half circle turns.
-            let turn = ["◐", "◓", "◑", "◒"][(now / 0.11) as usize % 4];
-            ui.add_enabled(
-                false,
-                egui::Button::new(format!("{turn} {running}")),
-            );
+            running_button(ui, now, running);
         }
         Work::Ended { ok, at } if now - at < f64::from(OUTCOME) => {
             ui.ctx().request_repaint_after_secs(OUTCOME);

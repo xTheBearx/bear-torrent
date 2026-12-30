@@ -21,19 +21,34 @@ impl std::fmt::Display for Rates {
     }
 }
 
-/// The same activity name is used for sorting, screen readers and visible text.
-pub fn activity_text(p: &Progress) -> String {
-    match &p.activity {
+fn waiting(network: Option<&str>) -> String {
+    match network {
+        Some(name) => format!("Waiting for “{name}” to connect"),
+        None => "Waiting for a VPN to connect".into(),
+    }
+}
+
+fn preparation_text(activity: &Activity) -> String {
+    match activity {
         Activity::Finding => "Looking for torrent details…".into(),
         Activity::Review => "Ready to start".into(),
-        Activity::Waiting { network, .. } => match network {
-            Some(name) => format!("Waiting for “{name}” to connect"),
-            None => "Waiting for a VPN to connect".into(),
-        },
+        Activity::Waiting { network, .. } => waiting(network.as_deref()),
         Activity::Starting { paused: true } => "Paused".into(),
         Activity::Starting { paused: false } => "Starting".into(),
         Activity::Checking { paused: true } => "Paused · Checking files".into(),
         Activity::Checking { paused: false } => "Checking files".into(),
+        _ => unreachable!("preparation stage required"),
+    }
+}
+
+/// The same activity name is used for sorting, screen readers and visible text.
+pub fn activity_text(p: &Progress) -> String {
+    match &p.activity {
+        Activity::Finding
+        | Activity::Review
+        | Activity::Waiting { .. }
+        | Activity::Starting { .. }
+        | Activity::Checking { .. } => preparation_text(&p.activity),
         Activity::Downloading => "Downloading".into(),
         Activity::Paused => "Paused".into(),
         Activity::Seeding => "Seeding".into(),

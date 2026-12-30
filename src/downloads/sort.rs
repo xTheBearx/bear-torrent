@@ -37,20 +37,25 @@ pub(super) fn compare_done(a: &Progress, b: &Progress) -> Ordering {
     }
 }
 
+// Format a title or state at most once per row, even when many rows tie.
+fn text(
+    rows: &mut [(u64, Progress)],
+    direction: Direction,
+    key: fn(&Progress) -> String,
+) {
+    match direction {
+        Direction::Ascending => rows.sort_by_cached_key(|(_, p)| key(p)),
+        Direction::Descending => {
+            rows.sort_by_cached_key(|(_, p)| Reverse(key(p)))
+        }
+    }
+}
+
 pub(super) fn sort_rows(
     rows: &mut [(u64, Progress)],
     column: Column,
     direction: Direction,
 ) {
-    // Format a title or state at most once per row, even when many rows tie.
-    let text = |rows: &mut [(u64, Progress)], key: fn(&Progress) -> String| {
-        match direction {
-            Direction::Ascending => rows.sort_by_cached_key(|(_, p)| key(p)),
-            Direction::Descending => {
-                rows.sort_by_cached_key(|(_, p)| Reverse(key(p)))
-            }
-        }
-    };
     let numeric =
         |rows: &mut [(u64, Progress)],
          compare: fn(&Progress, &Progress) -> Ordering| {
@@ -60,8 +65,8 @@ pub(super) fn sort_rows(
             });
         };
     match column {
-        Column::Name => text(rows, |p| title(p).to_lowercase()),
-        Column::State => text(rows, activity_text),
+        Column::Name => text(rows, direction, |p| title(p).to_lowercase()),
+        Column::State => text(rows, direction, activity_text),
         Column::Size => numeric(rows, |a, b| a.total.cmp(&b.total)),
         Column::Done => numeric(rows, compare_done),
         Column::Speed => numeric(rows, |a, b| {
