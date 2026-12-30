@@ -290,6 +290,12 @@ fn verify_files(
         let names = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name());
         names.filter(|n| !n.to_string_lossy().contains(':')).count()
     };
+    // Windows removes the temporary file when the engine's last task closes
+    // it, which can be just after the transfer ends.
+    let start = std::time::Instant::now();
+    while count(dst) > 1 && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(count(dst), 1);
     let deep = usize::from(wanted.contains(&"deep/d"));
     let shallow = wanted.len() - deep;

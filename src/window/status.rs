@@ -79,6 +79,13 @@ impl NetworkStatus {
     }
 }
 
+/// Nothing to change here, so it is no button.
+fn version(ui: &mut egui::Ui) {
+    let text = concat!("v", env!("CARGO_PKG_VERSION"));
+    ui.weak(text).on_hover_text("Version of Bear Torrent");
+    ui.separator();
+}
+
 fn reset_zoom(ui: &mut egui::Ui) -> Option<Command> {
     let zoom = ui.ctx().zoom_factor();
     if zoom != 1. {
@@ -108,6 +115,7 @@ impl Client {
             .show(ui, |ui| {
                 let right = egui::Layout::right_to_left(egui::Align::Center);
                 ui.with_layout(right, |ui| {
+                    version(ui);
                     chosen = status.button(ui);
                     self.alerts(ui);
                     chosen = reset_zoom(ui).or(chosen);
