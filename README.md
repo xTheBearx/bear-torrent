@@ -18,9 +18,21 @@ Bear Torrent is a free BitTorrent app for Windows, Linux and macOS. Open a magne
 | Fedora | RPM | Open the `.rpm` file in your software installer and click **Install**. |
 | Other Linux distributions with glibc 2.35+ | Linux archive (`.tar.gz`) | Extract the archive, open a terminal in the extracted folder and run `bash integration/install.sh bear-torrent`. |
 
-For a portable Windows copy, extract the **ZIP** and open `bear-torrent.exe`. To update an installed copy, close Bear Torrent and install the new version over the old one.
+For a portable Windows copy, extract the **ZIP** and open `bear-torrent.exe`. To update, see [Update Bear Torrent](#update-bear-torrent).
 
 Windows or macOS may warn you that the publisher is unverified. Only continue if you trust the download. On a Mac, if the first launch is blocked, look for **Open Anyway** in **System Settings → Privacy & Security**.
+
+## Update Bear Torrent
+
+Choose **Help → Check for updates…**. If there is a newer version, click **Download and install**. Your settings, list and downloads are kept, and active downloads continue after the restart.
+
+- **Windows setup** — Bear Torrent closes, updates and opens again.
+- **DEB and RPM** — Your system asks for an administrator's password. This needs `pkexec`, which most desktops include.
+- **Linux archive** — The copy in `~/.local/bin` is replaced.
+- **macOS** — The disk image opens. Quit Bear Torrent, then drag the new one to **Applications**.
+- **Portable copy or your own build** — Bear Torrent opens the download page.
+
+Bear Torrent looks for updates only when you ask. It contacts GitHub through the connection you chose for downloads, so with **Only a VPN** you need to connect your VPN first. It installs a file only if it matches the checksum published with the release. Versions up to 0.4.1 don't have this menu item. Close them and install the new version over the old one.
 
 ## Protection against harmful links and torrents
 

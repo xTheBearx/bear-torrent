@@ -23,6 +23,7 @@ mod storage;
 mod system;
 mod theme;
 mod transfer;
+mod update;
 mod widgets;
 mod window;
 
@@ -53,6 +54,7 @@ fn main() -> eframe::Result {
     // indefinitely.
     drop(entered);
     runtime.shutdown_timeout(Duration::from_secs(5));
+    update::start_successor();
     result
 }
 

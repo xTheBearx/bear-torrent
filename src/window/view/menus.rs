@@ -34,6 +34,7 @@ fn system_menus(ui: &mut egui::Ui, row: &mut MenuRow<'_>) {
         for (action, name) in [
             (SystemAction::Help, "How to use Bear Torrent"),
             (SystemAction::Diagnostics, "Open diagnostics folder"),
+            (SystemAction::Updates, "Check for updates…"),
             (SystemAction::About, "About Bear Torrent"),
         ] {
             row(ui, Command::System(action), name, false);

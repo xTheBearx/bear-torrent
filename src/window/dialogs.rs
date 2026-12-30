@@ -1,6 +1,6 @@
 //! Modal UI for settings, help and exit confirmation.
 
-use super::*;
+use super::{updates::Updates, *};
 
 /// What lies over the window.
 #[derive(Default)]
@@ -10,6 +10,7 @@ pub(super) enum Dialog {
     Settings(Box<Settings>),
     Help,
     About,
+    Updates(Box<Updates>),
 }
 
 impl Client {
@@ -56,6 +57,7 @@ impl Client {
     }
 
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
+        let mut successor = None;
         let close = match &mut self.dialog {
             Dialog::None => return,
             Dialog::Settings(settings) => {
@@ -67,9 +69,17 @@ impl Client {
             }
             Dialog::Help => help(ctx),
             Dialog::About => about(ctx),
+            Dialog::Updates(updates) => {
+                let wish = updates.show(ctx);
+                successor = wish.successor;
+                wish.close
+            }
         };
         if close {
             self.dialog = Dialog::None;
+        }
+        if let Some(successor) = successor {
+            self.hand_over(successor, ctx);
         }
     }
 }

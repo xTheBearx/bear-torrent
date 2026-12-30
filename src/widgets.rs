@@ -40,6 +40,15 @@ pub fn size(bytes: u64) -> String {
 /// Report whether the file manager started. It can stay open indefinitely,
 /// so reap the child independently of the request to show the folder.
 pub fn open_folder(folder: &Path) -> bool {
+    open(folder.as_os_str())
+}
+
+/// The same for a page in the browser.
+pub fn open_page(url: &str) -> bool {
+    open(url.as_ref())
+}
+
+fn open(what: &std::ffi::OsStr) -> bool {
     let program = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -47,7 +56,7 @@ pub fn open_folder(folder: &Path) -> bool {
     } else {
         "xdg-open"
     };
-    let Ok(mut child) = std::process::Command::new(program).arg(folder).spawn()
+    let Ok(mut child) = std::process::Command::new(program).arg(what).spawn()
     else {
         return false;
     };
