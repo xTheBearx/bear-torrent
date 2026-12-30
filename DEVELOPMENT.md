@@ -158,7 +158,7 @@ Follow the [patch maintenance guide](docs/VENDOR.md) for the seven crates in [ve
 
 The [release workflow](.github/workflows/release.yml) builds and tests the platform packages. The publish job checks for an existing tag and verifies that all 11 expected packages are present and nonempty. It generates `SHA256SUMS`, fills in the release notes and publishes the tag and release for the selected commit. An existing version stops publication.
 
-### Optional Windows signing
+### Windows signing
 
 To use the same self-signed certificate for future releases, run the following command once in PowerShell on your own Windows computer.
 
@@ -168,4 +168,4 @@ powershell -ExecutionPolicy Bypass -File packaging\new-signing-key.ps1
 
 The script guides you through adding `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` as GitHub Actions secrets. Keep the key and password out of the repository. The script only saves a local copy if you specify `-Backup` with a private path outside the project.
 
-When configured, the workflow signs the program, installer and uninstaller. Without a certificate, it leaves them unsigned. Windows may still show an unknown publisher for a self-signed certificate on computers that do not trust it. The same secrets accept a base64-encoded `.pfx` code-signing certificate and its password.
+The workflow signs the program, installer and uninstaller. It stops before publishing if a secret is missing. Without the secrets, `packaging/windows.sh` still builds unsigned files on your own computer. Windows may still show an unknown publisher for a self-signed certificate on computers that do not trust it. The same secrets accept a base64-encoded `.pfx` code-signing certificate and its password.

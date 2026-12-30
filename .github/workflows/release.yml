@@ -170,6 +170,13 @@ jobs:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
+          # A release must not go out unsigned because a secret is missing.
+          for name in WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The secret $name is missing. See DEVELOPMENT.md."
+              exit 1
+            fi
+          done
           for arch in x64 arm64; do
             mkdir -p "out/$arch"
             bash packaging/windows.sh "$VERSION" "files/windows-$arch/bear-torrent.exe" "$arch" "out/$arch"
