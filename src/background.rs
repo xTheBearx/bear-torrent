@@ -1,4 +1,5 @@
-//! One result delivered to the event loop. No UI code waits on a thread or a future.
+//! One result delivered to the event loop. No UI code waits on a thread or a
+//! future.
 
 use eframe::egui;
 use std::{future::Future, sync::mpsc, time::Duration};
@@ -6,7 +7,10 @@ use std::{future::Future, sync::mpsc, time::Duration};
 pub struct Pending<T>(mpsc::Receiver<T>);
 
 impl<T: Send + 'static> Pending<T> {
-    pub fn start(ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Self {
+    pub fn start(
+        ctx: &egui::Context,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         // A stalled filesystem must not hold up the async runtime at shutdown.
@@ -35,7 +39,8 @@ impl<T: Send + 'static> Pending<T> {
         Self(rx)
     }
 
-    /// A disconnected sender is a finished, failed job, never a perpetual spinner.
+    /// A disconnected sender is a finished, failed job, never a perpetual
+    /// spinner.
     pub fn poll(&self, ctx: &egui::Context) -> Option<Result<T, &'static str>> {
         match self.0.try_recv() {
             Ok(value) => Some(Ok(value)),
@@ -58,7 +63,8 @@ mod tests {
     fn slow_or_disconnected_worker_never_blocks_the_next_frame() {
         let ctx = egui::Context::default();
         let (send, receive) = mpsc::channel();
-        let pending = Pending::<u32>::start(&ctx, move || receive.recv().unwrap());
+        let pending =
+            Pending::<u32>::start(&ctx, move || receive.recv().unwrap());
         assert_eq!(pending.poll(&ctx), None);
         send.send(42).unwrap();
         assert_eq!(pending.0.recv_timeout(Duration::from_secs(5)).unwrap(), 42);

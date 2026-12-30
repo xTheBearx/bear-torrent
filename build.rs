@@ -1,3 +1,5 @@
+//! Embed the Bear Torrent icon in Windows executables.
+
 fn main() {
     println!("cargo:rerun-if-changed=assets/bear-torrent.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

@@ -20,12 +20,14 @@ pub fn details(ui: &mut Ui, item: &Item, p: &Progress) {
             note(ui, Tone::Danger, &activity_text(p), None);
         }
         Phase::Finding => {
-            let started = item.task.as_ref().map(|t| t.started.elapsed().as_secs());
+            let started =
+                item.task.as_ref().map(|t| t.started.elapsed().as_secs());
             let waited = started.unwrap_or(0);
             ui.label(format!("◐ {} · {waited} s", activity_text(p)));
             if waited >= 30 && matches!(p.activity, Activity::Finding) {
-                let text = "No peer has sent the details yet. This torrent may have no active \
-                            peers. You can keep waiting or cancel.";
+                let text =
+                    "No peer has sent the details yet. This torrent may have \
+                     no active peers. You can keep waiting or cancel.";
                 note(ui, Tone::Warning, text, None);
             }
             return;
@@ -37,7 +39,8 @@ pub fn details(ui: &mut Ui, item: &Item, p: &Progress) {
     }
     let color = state_color(ui, p.phase());
     ui.horizontal(|ui| {
-        let width = ((ui.available_width() - 2. * GAP) / 3.).clamp(120., 1.6 * CARD_MIN);
+        let width = ((ui.available_width() - 2. * GAP) / 3.)
+            .clamp(120., 1.6 * CARD_MIN);
         let detail = format!("{} of {}", size(p.bytes), size(p.total));
         card(ui, width, color, "Downloaded", &percent(p), &detail);
         let idle = colors(ui).idle;

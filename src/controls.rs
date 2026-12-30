@@ -15,7 +15,9 @@ pub use fields::{drop_down, field, options, tick};
 pub use menus::{menu, menu_body, menu_line, menu_row};
 
 use crate::theme::{colors, BODY, LINE, MARK_LINE};
-use eframe::egui::{self, Color32, FontId, Rect, Response, RichText, Stroke, StrokeKind, Ui};
+use eframe::egui::{
+    self, Color32, FontId, Rect, Response, RichText, Stroke, StrokeKind, Ui,
+};
 
 fn line(color: Color32) -> Stroke {
     Stroke::new(LINE, color)

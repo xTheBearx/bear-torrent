@@ -1,10 +1,12 @@
 //! Text entry, checkboxes and selectors.
 
 use super::{focus_line, line, menu_row, width_of, words};
-use crate::theme::{colors, BODY, FIELD, INDICATOR, LIST_ROW, MARK_LINE, MENU_ROW, SLIDE};
+use crate::theme::{
+    colors, BODY, FIELD, INDICATOR, LIST_ROW, MARK_LINE, MENU_ROW, SLIDE,
+};
 use eframe::egui::{
-    self, EventFilter, FontId, Frame, Key, Margin, Rect, Response, Role, Sense, Stroke, StrokeKind,
-    Ui, WidgetInfo,
+    self, EventFilter, FontId, Frame, Key, Margin, Rect, Response, Role, Sense,
+    Stroke, StrokeKind, Ui, WidgetInfo,
 };
 
 /// One line of text.
@@ -60,18 +62,30 @@ pub fn tick(ui: &mut Ui, on: Option<bool>, text: &str, name: &str) -> Response {
         painter.rect_stroke(square.expand(3.), 3., stroke, StrokeKind::Inside);
     }
     response.widget_info(|| {
-        WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), on == Some(true), name)
+        WidgetInfo::selected(
+            Role::CheckBox,
+            ui.is_enabled(),
+            on == Some(true),
+            name,
+        )
     });
     response
 }
 
-/// One of a few: a track with an orange pill on the chosen one. The arrows choose too.
-pub fn options<T: Copy + PartialEq>(ui: &mut Ui, id: &str, value: &mut T, all: &[(T, &str)]) {
+/// One of a few: a track with an orange pill on the chosen one. The arrows
+/// choose too.
+pub fn options<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: &str,
+    value: &mut T,
+    all: &[(T, &str)],
+) {
     if all.is_empty() {
         return;
     }
     let p = colors(ui);
-    let widths: Vec<_> = all.iter().map(|(_, t)| width_of(ui, t) + 24.).collect();
+    let widths: Vec<_> =
+        all.iter().map(|(_, t)| width_of(ui, t) + 24.).collect();
     let size = egui::vec2(widths.iter().sum::<f32>() + 4., FIELD);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.scope_id().with(id);
@@ -93,7 +107,8 @@ pub fn options<T: Copy + PartialEq>(ui: &mut Ui, id: &str, value: &mut T, all: &
     let before = at;
     if group.clicked() {
         let pointer = group.interact_pointer_pos();
-        let hit = pointer.and_then(|pos| parts.iter().position(|r| r.contains(pos)));
+        let hit =
+            pointer.and_then(|pos| parts.iter().position(|r| r.contains(pos)));
         at = hit.unwrap_or(at);
     }
     if group.has_focus() {
@@ -118,7 +133,8 @@ pub fn options<T: Copy + PartialEq>(ui: &mut Ui, id: &str, value: &mut T, all: &
         Some(t) if now - t < 0.5 => SLIDE,
         _ => 0.,
     };
-    let slide = |name, to| ui.ctx().animate_value_with_time(id.with(name), to, time);
+    let slide =
+        |name, to| ui.ctx().animate_value_with_time(id.with(name), to, time);
     let (x0, x1) = (
         slide("left", parts[at].left()),
         slide("right", parts[at].right()),
@@ -139,7 +155,9 @@ pub fn options<T: Copy + PartialEq>(ui: &mut Ui, id: &str, value: &mut T, all: &
         );
         // One name for each, for screen readers.
         let part = ui.interact(*part, id.with(i), Sense::hover());
-        part.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, i == at, *text));
+        part.widget_info(|| {
+            WidgetInfo::selected(Role::RadioButton, true, i == at, *text)
+        });
     }
     focus_line(ui, &group);
 }
@@ -167,7 +185,9 @@ pub fn drop_down<T: Clone + PartialEq>(
     let shown = ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = FIELD;
         let w = &mut ui.visuals_mut().widgets;
-        for state in [&mut w.inactive, &mut w.hovered, &mut w.open, &mut w.active] {
+        for state in
+            [&mut w.inactive, &mut w.hovered, &mut w.open, &mut w.active]
+        {
             state.corner_radius = egui::CornerRadius::ZERO;
             state.weak_bg_fill = p.panel;
         }
@@ -204,7 +224,9 @@ pub fn drop_down<T: Clone + PartialEq>(
             let at = all.iter().position(|o| o == value).unwrap_or(0);
             let to = ui.input(|i| {
                 let typed = i.events.iter().find_map(|e| match e {
-                    egui::Event::Text(t) if !t.trim().is_empty() => Some(t.to_lowercase()),
+                    egui::Event::Text(t) if !t.trim().is_empty() => {
+                        Some(t.to_lowercase())
+                    }
                     _ => None,
                 });
                 let starts = |t: String| {

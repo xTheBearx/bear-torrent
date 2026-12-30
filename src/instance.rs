@@ -16,7 +16,8 @@ pub struct Owner {
 }
 
 pub enum Start {
-    /// This is the only one. None: the folder cannot be used, so nothing can be handed over.
+    /// This is the only one. None: the folder cannot be used, so nothing can be
+    /// handed over.
     First(Option<Owner>),
     /// The links went to the one that is running.
     Passed,
@@ -68,7 +69,11 @@ pub fn start(folder: &Path, links: &[String], patience: Duration) -> Start {
 
 /// The sender keeps a lock for the lifetime of its request. That distinguishes
 /// a fresh handoff during startup from files left by an abandoned start.
-fn pass(inbox: &Path, links: &[String], patience: Duration) -> std::io::Result<bool> {
+fn pass(
+    inbox: &Path,
+    links: &[String],
+    patience: Duration,
+) -> std::io::Result<bool> {
     let request = tempfile::Builder::new()
         .prefix("request-")
         .tempdir_in(inbox)?;
@@ -101,7 +106,8 @@ fn pass(inbox: &Path, links: &[String], patience: Duration) -> std::io::Result<b
 }
 
 impl Owner {
-    /// Return false if the window has closed. Acknowledgement follows enqueueing.
+    /// Return false if the window has closed. Acknowledgement follows
+    /// enqueueing.
     fn deliver(&self, tell: &impl Fn(Vec<String>) -> bool) -> bool {
         let Ok(entries) = fs::read_dir(&self.inbox) else {
             return true;
@@ -115,7 +121,9 @@ impl Owner {
             .map(|e| e.path())
             .filter(|p| p.join("links").is_file())
             .collect();
-        found.sort_by_key(|p| p.join("links").metadata().and_then(|m| m.modified()).ok());
+        found.sort_by_key(|p| {
+            p.join("links").metadata().and_then(|m| m.modified()).ok()
+        });
         for path in found {
             let marker = path.join("waiting");
             let Ok(waiting) = File::options().write(true).open(&marker) else {
@@ -138,8 +146,8 @@ impl Owner {
                 continue; // Withdrawn by the sender.
             }
             let mut bytes = Vec::new();
-            let read =
-                File::open(&claimed).and_then(|f| f.take(LARGEST + 1).read_to_end(&mut bytes));
+            let read = File::open(&claimed)
+                .and_then(|f| f.take(LARGEST + 1).read_to_end(&mut bytes));
             let links = read
                 .ok()
                 .filter(|&len| len as u64 <= LARGEST)
@@ -213,7 +221,8 @@ mod tests {
         // starting the watcher. Simulate an already queued request at startup.
         let send_to = inbox.clone();
         let sender = std::thread::spawn(move || {
-            pass(&send_to, &["new.torrent".into()], Duration::from_secs(5)).unwrap()
+            pass(&send_to, &["new.torrent".into()], Duration::from_secs(5))
+                .unwrap()
         });
         let began = Instant::now();
         while !fs::read_dir(&inbox)
@@ -224,7 +233,8 @@ mod tests {
             assert!(began.elapsed() < Duration::from_secs(3));
             std::thread::sleep(Duration::from_millis(5));
         }
-        let Start::First(Some(owner)) = start(dir.path(), &[], Duration::ZERO) else {
+        let Start::First(Some(owner)) = start(dir.path(), &[], Duration::ZERO)
+        else {
             panic!()
         };
         let (tx, rx) = std::sync::mpsc::channel();

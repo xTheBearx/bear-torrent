@@ -24,12 +24,21 @@ impl Client {
         let open = dialog(ctx, "closing", 360., |ui| {
             ui.label(bold("Close during a download?", BODY));
             if self.store.is_none() {
-                ui.label("The download list is unavailable. Changes will be lost when you close.");
+                ui.label(
+                    "The download list is unavailable. Changes will be lost \
+                     when you close.",
+                );
             } else {
-                ui.label("Bear Torrent will save the list before closing. Active downloads resume next time you open the app.");
+                ui.label(
+                    "Bear Torrent will save the list before closing. Active \
+                     downloads resume next time you open the app.",
+                );
             }
             ui.add_space(6.);
-            let clicked = dialog_buttons(ui, &[("Stop and close", true), ("Cancel", true)]);
+            let clicked = dialog_buttons(
+                ui,
+                &[("Stop and close", true), ("Cancel", true)],
+            );
             if clicked == Some(0) || enter(ui, None) {
                 self.closing = Closing::Agreed;
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -66,9 +75,12 @@ fn help(ctx: &egui::Context) -> bool {
     let open = dialog(ctx, "help", 460., |ui| {
         heading(ui, "How to use Bear Torrent");
         for (i, step) in [
-            "Connect your VPN. Without one nothing downloads, unless you allow it in Settings.",
-            "Click a magnet link in your browser, or add a link or a .torrent file here.",
-            "Look at the files, untick what you do not want, and choose Start download.",
+            "Connect your VPN. Without one nothing downloads, unless you \
+             allow it in Settings.",
+            "Click a magnet link in your browser, or add a link or a .torrent \
+             file here.",
+            "Look at the files, untick what you do not want, and choose Start \
+             download.",
             "When it is done, choose Open folder.",
         ]
         .into_iter()
@@ -78,11 +90,12 @@ fn help(ctx: &egui::Context) -> bool {
         }
         ui.add_space(6.);
         ui.weak(
-            "If a download finds no peers for a long time, nobody may be sharing it now. \
-             Every command is in the menus, with its keys.",
+            "If a download finds no peers for a long time, nobody may be \
+             sharing it now. Every command is in the menus, with its keys.",
         );
         ui.add_space(6.);
-        close = dialog_buttons(ui, &[("Close", true)]).is_some() || enter(ui, None);
+        close =
+            dialog_buttons(ui, &[("Close", true)]).is_some() || enter(ui, None);
     });
     close || !open
 }
@@ -93,9 +106,12 @@ fn about(ctx: &egui::Context) -> bool {
         let version = concat!("Bear Torrent ", env!("CARGO_PKG_VERSION"));
         ui.label(bold(version, BODY));
         ui.label("Downloads torrents, through your VPN.");
-        ui.weak("Free software under the GNU GPL, version 3, without any warranty.");
+        ui.weak(
+            "Free software under the GNU GPL, version 3, without any warranty.",
+        );
         ui.add_space(6.);
-        close = dialog_buttons(ui, &[("Close", true)]).is_some() || enter(ui, None);
+        close =
+            dialog_buttons(ui, &[("Close", true)]).is_some() || enter(ui, None);
     });
     close || !open
 }

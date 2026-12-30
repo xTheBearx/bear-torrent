@@ -1,10 +1,17 @@
+//! Exercise transfer lifecycle and selection using a local seed.
+
 use super::*;
 use crate::engine::{open_session, Limits};
 use crate::network::{Choice as Allow, Network};
 use librqbit::{AddTorrent, AddTorrentOptions, Session};
 use std::{fs, num::NonZeroU32, path::Path, time::Duration};
 
-fn job(input: &str, folder: &Path, seed: bool, peer: std::net::SocketAddr) -> Job {
+fn job(
+    input: &str,
+    folder: &Path,
+    seed: bool,
+    peer: std::net::SocketAddr,
+) -> Job {
     Job {
         input: input.into(),
         folder: folder.into(),
@@ -23,7 +30,9 @@ async fn loopback_transfer() -> Result<()> {
     let file = src.path().join("test.bin");
     let bytes: Vec<_> = (0..400_000).map(|i| (i % 251) as u8).collect();
     fs::write(&file, &bytes)?;
-    let meta = create_torrent(&file, Default::default(), &BlockingSpawner::new(1)).await?;
+    let meta =
+        create_torrent(&file, Default::default(), &BlockingSpawner::new(1))
+            .await?;
     let metapath = src.path().join("local file.torrent");
     fs::write(&metapath, meta.as_bytes()?)?;
     let server = open_session(&Network::Any, Limits::default(), true).await?;
@@ -65,13 +74,14 @@ async fn loopback_transfer() -> Result<()> {
             control.send(Action::Begin(HashSet::new()))?;
             Ok::<_, anyhow::Error>(())
         };
-        let (finished, _) = tokio::time::timeout(Duration::from_secs(20), async {
-            tokio::try_join!(
-                run(&engine, job(&input, dst.path(), false, addr), rx, &tx),
-                accept
-            )
-        })
-        .await??;
+        let (finished, _) =
+            tokio::time::timeout(Duration::from_secs(20), async {
+                tokio::try_join!(
+                    run(&engine, job(&input, dst.path(), false, addr), rx, &tx),
+                    accept
+                )
+            })
+            .await??;
         assert_eq!(finished, End::Complete);
         assert_eq!(tx.borrow().bytes, bytes.len() as u64);
         #[cfg(windows)]
@@ -113,14 +123,21 @@ async fn loopback_transfer() -> Result<()> {
     Ok(())
 }
 
-/// Share a folder on this computer. Returns the torrent, the address and the engine.
-async fn share(folder: &Path, piece: u32) -> Result<(String, std::net::SocketAddr, Arc<Session>)> {
-    use librqbit::{create_torrent, spawn_utils::BlockingSpawner, CreateTorrentOptions};
+/// Share a folder on this computer. Returns the torrent, the address and the
+/// engine.
+async fn share(
+    folder: &Path,
+    piece: u32,
+) -> Result<(String, std::net::SocketAddr, Arc<Session>)> {
+    use librqbit::{
+        create_torrent, spawn_utils::BlockingSpawner, CreateTorrentOptions,
+    };
     let options = CreateTorrentOptions {
         piece_length: Some(piece),
         ..Default::default()
     };
-    let meta = create_torrent(folder, options, &BlockingSpawner::new(1)).await?;
+    let meta =
+        create_torrent(folder, options, &BlockingSpawner::new(1)).await?;
     let file = folder.with_extension("torrent");
     fs::write(&file, meta.as_bytes()?)?;
     let server = open_session(&Network::Any, Limits::default(), true).await?;
@@ -150,7 +167,8 @@ async fn files_that_were_not_chosen_are_never_touched() -> Result<()> {
     let src = tempfile::tempdir()?;
     let folder = src.path().join("set");
     fs::create_dir_all(folder.join("deep"))?;
-    // Every file shares a piece with the next, and one lies inside a single piece.
+    // Every file shares a piece with the next, and one lies inside a single
+    // piece.
     let sizes = [
         ("a", 50_001),
         ("b", 90_007),
@@ -174,7 +192,8 @@ async fn files_that_were_not_chosen_are_never_touched() -> Result<()> {
             let (control, rx) = mpsc::unbounded_channel();
             let (tx, mut updates) = watch::channel(Progress::default());
             let seed = true;
-            let work = run(&engine, job(&input, dst.path(), seed, addr), rx, &tx);
+            let work =
+                run(&engine, job(&input, dst.path(), seed, addr), rx, &tx);
             let commands = async {
                 let p = updates
                     .wait_for(|p| p.phase() == Phase::Review)
@@ -184,7 +203,9 @@ async fn files_that_were_not_chosen_are_never_touched() -> Result<()> {
                 let skipped: HashSet<_> = plan
                     .files
                     .iter()
-                    .filter(|f| !wanted.iter().any(|w| Path::new(&f.name).ends_with(w)))
+                    .filter(|f| {
+                        !wanted.iter().any(|w| Path::new(&f.name).ends_with(w))
+                    })
                     .map(|f| f.id)
                     .collect();
                 assert_eq!(skipped.len(), sizes.len() - wanted.len());
@@ -223,9 +244,11 @@ async fn files_that_were_not_chosen_are_never_touched() -> Result<()> {
             }
         }
         // No temporary file or empty folder is left behind.
-        // Wine shows the mark that a file came from the internet as another file.
+        // Wine shows the mark that a file came from the internet as another
+        // file.
         let count = |dir: &Path| {
-            let names = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name());
+            let names =
+                fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name());
             names.filter(|n| !n.to_string_lossy().contains(':')).count()
         };
         assert_eq!(count(dst.path()), 1);
@@ -286,7 +309,9 @@ async fn news_is_told_once_a_download_ends() {
         let news = Arc::new(std::sync::Mutex::new(None));
         let (save, steps) = (news.clone(), steps.to_vec());
         async move {
-            let task = tokio::spawn(report(rx, move |n| *save.lock().unwrap() = Some(n)));
+            let task = tokio::spawn(report(rx, move |n| {
+                *save.lock().unwrap() = Some(n)
+            }));
             for (phase, finished) in steps {
                 tx.send_modify(|p| {
                     p.started |= matches!(phase, Phase::Active | Phase::Paused);

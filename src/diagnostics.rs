@@ -1,5 +1,6 @@
-//! Bounded, best-effort local diagnostics. Only record operation names, categories
-//! and error codes. Links, paths, peer addresses and raw engine messages stay out.
+//! Bounded, best-effort local diagnostics. Only record operation names,
+//! categories and error codes. Links, paths, peer addresses and raw engine
+//! messages stay out.
 
 use std::{
     fmt::Display,
@@ -19,7 +20,8 @@ pub fn start(directory: PathBuf) {
         .name("diagnostics".into())
         .spawn(move || {
             for event in events {
-                // A full or disconnected disk can also be what we are reporting.
+                // A full or disconnected disk can also be what we are
+                // reporting.
                 let _ = append(&directory, &event, MAX_BYTES);
             }
         });
@@ -90,13 +92,15 @@ mod tests {
 
     #[test]
     fn categories_exclude_paths_links_and_raw_errors() {
-        let io = io::Error::new(io::ErrorKind::PermissionDenied, "private-file.iso");
+        let io =
+            io::Error::new(io::ErrorKind::PermissionDenied, "private-file.iso");
         let error = anyhow::Error::new(io).context("/home/private");
         assert_eq!(
             error_category(&error),
             io::ErrorKind::PermissionDenied.to_string()
         );
-        let json = serde_json::from_str::<u32>(r#""private-file.iso""#).unwrap_err();
+        let json =
+            serde_json::from_str::<u32>(r#""private-file.iso""#).unwrap_err();
         assert_eq!(error_category(&json.into()), "invalid JSON at line 1");
         let other = anyhow::anyhow!("magnet:?xt=private 192.0.2.1");
         assert_eq!(error_category(&other), "invalid or unavailable data");

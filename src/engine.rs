@@ -1,9 +1,12 @@
-//! One torrent engine for every transfer. It runs only while a transfer needs it,
-//! and only on the network the user chose.
+//! One torrent engine for every transfer. It runs only while a transfer needs
+//! it, and only on the network the user chose.
 
 use crate::network::{self, Choice, Network};
 use anyhow::Result;
-use librqbit::{limits::LimitsConfig, DhtSessionConfig, ListenerOptions, Session, SessionOptions};
+use librqbit::{
+    limits::LimitsConfig, DhtSessionConfig, ListenerOptions, Session,
+    SessionOptions,
+};
 use std::{
     num::NonZeroU32,
     path::PathBuf,
@@ -72,8 +75,12 @@ impl Engine {
                 let (choice, version) = engine.0.choice.lock().unwrap().clone();
                 if choice != Choice::Any {
                     let waiting = choice.pending();
-                    // Neither the UI nor a lock is held across system enumeration.
-                    let scan = tokio::task::spawn_blocking(move || network::find(&choice)).await;
+                    // Neither the UI nor a lock is held across system
+                    // enumeration.
+                    let scan = tokio::task::spawn_blocking(move || {
+                        network::find(&choice)
+                    })
+                    .await;
                     let network = match scan {
                         Ok(Ok(network)) => {
                             scan_failed = false;
@@ -219,7 +226,10 @@ impl Engine {
     /// How many more files the system lets the app open.
     #[cfg(unix)]
     pub fn most_files(&self) -> Option<usize> {
-        Some(crate::safety::most_open_files().saturating_sub(self.0.files.load(SeqCst)))
+        Some(
+            crate::safety::most_open_files()
+                .saturating_sub(self.0.files.load(SeqCst)),
+        )
     }
     #[cfg(not(unix))]
     pub fn most_files(&self) -> Option<usize> {
@@ -247,7 +257,11 @@ impl Drop for Lease {
     }
 }
 
-pub async fn open_session(network: &Network, limits: Limits, local: bool) -> Result<Arc<Session>> {
+pub async fn open_session(
+    network: &Network,
+    limits: Limits,
+    local: bool,
+) -> Result<Arc<Session>> {
     let options = |ipv4_only| {
         let bind_device_name = match network {
             Network::Only(adapter) => Some(adapter.name.clone()),
@@ -274,9 +288,12 @@ pub async fn open_session(network: &Network, limits: Limits, local: bool) -> Res
     };
     // Transfers bring their own folder.
     let folder = PathBuf::new();
-    let one_adapter_on_windows = cfg!(windows) && matches!(network, Network::Only(_));
+    let one_adapter_on_windows =
+        cfg!(windows) && matches!(network, Network::Only(_));
     if !one_adapter_on_windows {
-        if let Ok(session) = Session::new_with_opts(folder.clone(), options(false)).await {
+        if let Ok(session) =
+            Session::new_with_opts(folder.clone(), options(false)).await
+        {
             return Ok(session);
         }
         // Some systems have IPv6 turned off.

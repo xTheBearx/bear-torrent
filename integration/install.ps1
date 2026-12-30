@@ -1,3 +1,4 @@
+# Install Bear Torrent and register Windows handlers for the current user.
 param([string]$Binary)
 $ErrorActionPreference = 'Stop'
 if (-not $PSBoundParameters.ContainsKey('Binary')) {
@@ -30,7 +31,8 @@ foreach ($kind in @('Magnet','Torrent')) {
     Set-BearValue "$prog\shell\open\command" '' $command
 }
 Set-BearValue "$classes\BearTorrent.Magnet" 'URL Protocol' ''
-if (-not (Test-Path "HKCU:\$classes\magnet") -and -not (Test-Path "HKLM:\$classes\magnet")) {
+if (-not (Test-Path "HKCU:\$classes\magnet") -and
+    -not (Test-Path "HKLM:\$classes\magnet")) {
     Set-BearValue "$classes\magnet" '' 'URL:Magnet'
     Set-BearValue "$classes\magnet" 'URL Protocol' ''
     Set-BearValue "$classes\magnet\shell\open\command" '' $command
@@ -47,11 +49,13 @@ if (-not $owner -or -not (Get-ClassDefault "$owner\shell\open\command")) {
     Set-BearValue "$classes\.torrent" '' 'BearTorrent.Torrent'
 }
 Set-BearValue $cap 'ApplicationName' 'Bear Torrent'
-Set-BearValue $cap 'ApplicationDescription' 'Open magnet links and BitTorrent files'
+$description = 'Open magnet links and BitTorrent files'
+Set-BearValue $cap 'ApplicationDescription' $description
 Set-BearValue "$cap\URLAssociations" 'magnet' 'BearTorrent.Magnet'
 Set-BearValue "$cap\FileAssociations" '.torrent' 'BearTorrent.Torrent'
 # Windows shows notifications only from apps it knows.
 Set-BearValue "$classes\AppUserModelId\BearTorrent" 'DisplayName' 'Bear Torrent'
 Set-BearValue 'Software\RegisteredApplications' 'Bear Torrent' $cap
-Write-Host "Installed $exe. Choose Bear Torrent for MAGNET and .torrent in Default apps."
+Write-Host ("Installed $exe. " +
+    'Choose Bear Torrent for MAGNET and .torrent in Default apps.')
 Start-Process 'ms-settings:defaultapps'

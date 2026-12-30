@@ -30,15 +30,17 @@ mod system {
     use anyhow::{ensure, Context, Result};
     use std::path::{Path, PathBuf};
     use windows_sys::Win32::{
-        System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
+        System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        },
         System::Registry::{
-            RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, REG_SZ,
-            RRF_RT_REG_SZ,
+            RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CLASSES_ROOT,
+            HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
         },
         UI::{
             Shell::{
-                AssocQueryStringW, SHChangeNotify, ShellExecuteW, ASSOCSTR_EXECUTABLE,
-                SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+                AssocQueryStringW, SHChangeNotify, ShellExecuteW,
+                ASSOCSTR_EXECUTABLE, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
             },
             WindowsAndMessaging::SW_SHOWNORMAL,
         },
@@ -80,7 +82,8 @@ mod system {
     /// Set a value for this user. The key is made if needed.
     fn write(key: &str, name: &str, value: &str) -> Result<()> {
         let text = wide(value);
-        // SAFETY: all three end in 0, and the length covers `text` with its end.
+        // SAFETY: all three end in 0, and the length covers `text` with its
+        // end.
         let result = unsafe {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
@@ -139,12 +142,16 @@ mod system {
         }
     }
 
-    /// The same entries as the installers make, for a copy that was only unpacked.
+    /// The same entries as the installers make, for a copy that was only
+    /// unpacked.
     fn register() -> Result<()> {
-        let command =
-            |class: &str| read(HKEY_CURRENT_USER, &format!(r"{class}\shell\open\command"));
+        let command = |class: &str| {
+            read(HKEY_CURRENT_USER, &format!(r"{class}\shell\open\command"))
+        };
         let class = |kind: &str| format!(r"{CLASSES}\BearTorrent.{kind}");
-        let known = |kind: &str| command(&class(kind)).is_some_and(|c| is_ours(&program(&c)));
+        let known = |kind: &str| {
+            command(&class(kind)).is_some_and(|c| is_ours(&program(&c)))
+        };
         if !known("Magnet") || !known("Torrent") {
             let exe = std::env::current_exe()?;
             let exe = exe
@@ -184,7 +191,8 @@ mod system {
             CAPABILITIES,
         )?;
 
-        // Take what no program that is still there has taken, for this user or for all.
+        // Take what no program that is still there has taken, for this user or
+        // for all.
         let find = |key: &str| {
             let own = read(HKEY_CURRENT_USER, &format!(r"{CLASSES}\{key}"));
             own.or_else(|| read(HKEY_CLASSES_ROOT, key))
@@ -198,7 +206,8 @@ mod system {
         };
         if free("magnet") {
             let magnet = format!(r"{CLASSES}\magnet");
-            let open = command(&class("Magnet")).context("the entry is missing")?;
+            let open =
+                command(&class("Magnet")).context("the entry is missing")?;
             write(&magnet, "", "URL:Magnet")?;
             write(&magnet, "URL Protocol", "")?;
             write(&format!(r"{magnet}\shell\open\command"), "", &open)?;
@@ -209,7 +218,12 @@ mod system {
         // SAFETY: this event has no further data.
         unsafe {
             let event = SHCNE_ASSOCCHANGED as i32;
-            SHChangeNotify(event, SHCNF_IDLIST, std::ptr::null(), std::ptr::null());
+            SHChangeNotify(
+                event,
+                SHCNF_IDLIST,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
         }
         Ok(())
     }
@@ -220,12 +234,17 @@ mod system {
         if now().all() {
             return Ok(Outcome::Done);
         }
-        let page = wide("ms-settings:defaultapps?registeredAppUser=Bear%20Torrent");
+        let page =
+            wide("ms-settings:defaultapps?registeredAppUser=Bear%20Torrent");
         let none = std::ptr::null();
         // SAFETY: the texts end in 0, and the others may be left out.
-        // Opening a page of Settings needs COM, which this thread has not started yet.
+        // Opening a page of Settings needs COM, which this thread has not
+        // started yet.
         let result = unsafe {
-            let com = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+            let com = CoInitializeEx(
+                std::ptr::null(),
+                COINIT_APARTMENTTHREADED as u32,
+            ) >= 0;
             let window = std::ptr::null_mut();
             let result = ShellExecuteW(
                 window,
@@ -274,15 +293,25 @@ mod system {
     /// Every way of opening a file.
     const ALL_ROLES: u32 = u32::MAX;
 
-    // NSString and CFString are the same object. macOS has newer calls for this, but
-    // they answer later, through a block, and these still work.
+    // NSString and CFString are the same object. macOS has newer calls for
+    // this, but they answer later, through a block, and these still work.
     #[link(name = "CoreServices", kind = "framework")]
     unsafe extern "C" {
-        fn LSCopyDefaultHandlerForURLScheme(scheme: &NSString) -> *mut NSString;
-        fn LSCopyDefaultRoleHandlerForContentType(kind: &NSString, role: u32) -> *mut NSString;
-        fn LSSetDefaultHandlerForURLScheme(scheme: &NSString, app: &NSString) -> i32;
-        fn LSSetDefaultRoleHandlerForContentType(kind: &NSString, role: u32, app: &NSString)
-            -> i32;
+        fn LSCopyDefaultHandlerForURLScheme(scheme: &NSString)
+            -> *mut NSString;
+        fn LSCopyDefaultRoleHandlerForContentType(
+            kind: &NSString,
+            role: u32,
+        ) -> *mut NSString;
+        fn LSSetDefaultHandlerForURLScheme(
+            scheme: &NSString,
+            app: &NSString,
+        ) -> i32;
+        fn LSSetDefaultRoleHandlerForContentType(
+            kind: &NSString,
+            role: u32,
+            app: &NSString,
+        ) -> i32;
     }
 
     pub fn now() -> Opens {
@@ -290,7 +319,9 @@ mod system {
         // SAFETY: both give a string that the caller must release, or nothing.
         let (magnet, torrent) = unsafe {
             (
-                Retained::from_raw(LSCopyDefaultHandlerForURLScheme(&text("magnet"))),
+                Retained::from_raw(LSCopyDefaultHandlerForURLScheme(&text(
+                    "magnet",
+                ))),
                 Retained::from_raw(LSCopyDefaultRoleHandlerForContentType(
                     &text(FILES),
                     ALL_ROLES,
@@ -313,12 +344,17 @@ mod system {
         let results = unsafe {
             [
                 LSSetDefaultHandlerForURLScheme(&text("magnet"), &text(APP)),
-                LSSetDefaultRoleHandlerForContentType(&text(FILES), ALL_ROLES, &text(APP)),
+                LSSetDefaultRoleHandlerForContentType(
+                    &text(FILES),
+                    ALL_ROLES,
+                    &text(APP),
+                ),
             ]
         };
         ensure!(
             results == [0, 0],
-            "macOS refused. Move Bear Torrent to Applications and open it from there ({results:?})"
+            "macOS refused. Move Bear Torrent to Applications and open it \
+             from there ({results:?})"
         );
         Ok(Outcome::Done)
     }
@@ -347,7 +383,8 @@ mod system {
     /// The app's entry that desktops use, if the program in it is there.
     fn entry() -> Option<PathBuf> {
         let system = env::var_os("XDG_DATA_DIRS").filter(|d| !d.is_empty());
-        let system = system.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        let system =
+            system.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
         let folders = data_home().into_iter().chain(env::split_paths(&system));
         let path = folders
             .map(|f| f.join("applications").join(ENTRY))
@@ -384,7 +421,8 @@ mod system {
             "the app's folder has an unusual name"
         );
         let entry = include_str!("../packaging/bear-torrent.desktop");
-        let entry = entry.replace("Exec=bear-torrent ", &format!("Exec=\"{path}\" "));
+        let entry =
+            entry.replace("Exec=bear-torrent ", &format!("Exec=\"{path}\" "));
         let data = data_home().context("there is no home folder")?;
         let icons = data.join("icons/hicolor/256x256/apps");
         let entries = data.join("applications");
@@ -416,7 +454,9 @@ mod system {
         if entry().is_none() {
             return Opens::default();
         }
-        let ours = |kind| xdg_mime(&["query", "default", kind]).is_ok_and(|app| app == ENTRY);
+        let ours = |kind| {
+            xdg_mime(&["query", "default", kind]).is_ok_and(|app| app == ENTRY)
+        };
         Opens {
             magnet: ours(MAGNET),
             torrent: ours(TORRENT),
@@ -434,7 +474,9 @@ mod system {
 
     #[test]
     fn programs_are_found_in_entries() {
-        let read = |exec: &str| program(&format!("[Desktop Entry]\nName=x\nExec={exec}\n"));
+        let read = |exec: &str| {
+            program(&format!("[Desktop Entry]\nName=x\nExec={exec}\n"))
+        };
         assert_eq!(read("bear-torrent %u"), Some("bear-torrent".into()));
         assert_eq!(read("\"/a b/bear\" %u"), Some("/a b/bear".into()));
         assert_eq!(program("Name=x"), None);

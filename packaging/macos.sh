@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds a disk image for Intel and Apple Macs: macos.sh VERSION X64_BINARY ARM64_BINARY OUTPUT_FOLDER
+# Builds a disk image for Intel and Apple Macs.
+# macos.sh VERSION X64_BINARY ARM64_BINARY OUTPUT_FOLDER
 # Runs on macOS only.
 set -euo pipefail
 umask 022
@@ -15,7 +16,7 @@ cp assets/bear-torrent.icns "$app/Resources/"
 cp LICENSE assets/fonts/OFL-*.txt "$app/Resources/"
 sed "s/@VERSION@/$version/" packaging/Info.plist > "$app/Info.plist"
 plutil -lint "$app/Info.plist"
-# Apple Macs run only signed programs. "-" signs without an Apple developer account.
+# Use "-" for ad hoc signing without an Apple developer account.
 codesign --force --sign - "$work/image/Bear Torrent.app"
 codesign --verify --strict "$work/image/Bear Torrent.app"
 ln -s /Applications "$work/image/Applications"

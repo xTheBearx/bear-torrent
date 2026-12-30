@@ -10,8 +10,8 @@ use eframe::egui::{self, RichText};
 use std::{collections::HashSet, num::NonZeroU32, path::Path};
 
 const MIB: u32 = 1024 * 1024;
-/// The speed limits offered, in bytes per second. The engine sends blocks of 16 KiB,
-/// so it needs at least that.
+/// The speed limits offered, in bytes per second. The engine sends blocks of 16
+/// KiB, so it needs at least that.
 pub const SPEEDS: [u32; 8] = [
     100 * 1024,
     250 * 1024,
@@ -47,7 +47,8 @@ pub fn open_folder(folder: &Path) -> bool {
     } else {
         "xdg-open"
     };
-    let Ok(mut child) = std::process::Command::new(program).arg(folder).spawn() else {
+    let Ok(mut child) = std::process::Command::new(program).arg(folder).spawn()
+    else {
         return false;
     };
     std::thread::spawn(move || child.wait());
@@ -80,14 +81,16 @@ pub fn path_label(ui: &mut egui::Ui, path: &Path) {
         .on_hover_text(text);
 }
 
-/// Shorten in the middle, so that the ending that says what a file is stays in view.
+/// Shorten in the middle, so that the ending that says what a file is stays in
+/// view.
 pub fn shorten(text: &str, max: usize) -> String {
     let len = text.chars().count();
     if len <= max {
         return text.into();
     }
     let end = (max / 2).min(24);
-    let start: String = text.chars().take(max.saturating_sub(end + 1)).collect();
+    let start: String =
+        text.chars().take(max.saturating_sub(end + 1)).collect();
     let rest: String = text.chars().skip(len - end).collect();
     format!("{start}…{rest}")
 }
@@ -104,21 +107,26 @@ fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
         let letter = ui.painter().layout_no_wrap("0".into(), mono, p.text);
         let row = |ui: &mut egui::Ui, height| {
             let size = egui::vec2(width, height);
-            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-            let tick = egui::Rect::from_min_size(rect.min, egui::vec2(26., height));
+            let (rect, response) =
+                ui.allocate_exact_size(size, egui::Sense::hover());
+            let tick =
+                egui::Rect::from_min_size(rect.min, egui::vec2(26., height));
             let tick = tick.translate(egui::vec2(8., 0.));
-            let cells = Columns::new(rect.with_min_x(rect.left() + 22.), &[90., 140.]);
+            let cells =
+                Columns::new(rect.with_min_x(rect.left() + 22.), &[90., 140.]);
             (rect, response, tick, cells)
         };
         let (top, _, at, cells) = row(ui, TABLE_HEADER);
         ui.painter().rect_filled(top, 0., p.chrome);
-        for (title, cell) in ["File", "Size", "Note"].into_iter().zip(&cells.0) {
+        for (title, cell) in ["File", "Size", "Note"].into_iter().zip(&cells.0)
+        {
             table_title(ui, *cell, title);
         }
         let some = !skipped.is_empty() && skipped.len() < plan.files.len();
         let state = (!some).then_some(skipped.is_empty());
-        let mut inner =
-            ui.new_child(egui::UiBuilder::new().max_rect(at.with_min_y(top.top() + 3.)));
+        let mut inner = ui.new_child(
+            egui::UiBuilder::new().max_rect(at.with_min_y(top.top() + 3.)),
+        );
         let every = tick(&mut inner, state, "", "All files");
         if every.on_hover_text("Choose all or none").clicked() {
             // From a partial choice, the first click chooses everything.
@@ -130,7 +138,8 @@ fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
         }
         let line = egui::Stroke::new(1., p.border);
         ui.painter().hline(top.x_range(), top.bottom(), line);
-        let fits = ((cells.0[0].width() - 28.) / letter.size().x).max(12.) as usize;
+        let fits =
+            ((cells.0[0].width() - 28.) / letter.size().x).max(12.) as usize;
         egui::ScrollArea::vertical()
             .id_salt("files")
             .auto_shrink([false, true])
@@ -138,8 +147,12 @@ fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
             .show_rows(ui, LIST_ROW, plan.files.len(), |ui, rows| {
                 for file in &plan.files[rows] {
                     let (note, color) = match (file.risk, file.exists) {
-                        _ if file.conflict.is_some() => ("⚠ File conflict", p.fail),
-                        (Some(Risk::Disguised), _) => ("⚠ Disguised program", p.fail),
+                        _ if file.conflict.is_some() => {
+                            ("⚠ File conflict", p.fail)
+                        }
+                        (Some(Risk::Disguised), _) => {
+                            ("⚠ Disguised program", p.fail)
+                        }
                         (Some(Risk::Program), _) => ("⚠ Program", p.warn),
                         (None, true) => ("Already here", p.muted),
                         (None, false) => ("", p.muted),
@@ -156,7 +169,8 @@ fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
                         (false, true) => p.text,
                         (false, false) => p.muted,
                     };
-                    let name = RichText::new(shorten(&file.name, fits)).monospace();
+                    let name =
+                        RichText::new(shorten(&file.name, fits)).monospace();
                     cells.text(ui, 0, name, shade(p.name));
                     cells.text(ui, 1, size(file.len).into(), shade(p.text));
                     cells.text(ui, 2, note.into(), shade(color));
@@ -165,8 +179,10 @@ fn file_table(ui: &mut egui::Ui, plan: &Review, skipped: &mut HashSet<usize>) {
                     } else {
                         response.on_hover_text(&file.name);
                     }
-                    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(at));
-                    if tick(&mut inner, Some(wanted), "", &file.name).clicked() {
+                    let mut inner =
+                        ui.new_child(egui::UiBuilder::new().max_rect(at));
+                    if tick(&mut inner, Some(wanted), "", &file.name).clicked()
+                    {
                         if wanted {
                             skipped.insert(file.id);
                         } else {
@@ -206,12 +222,14 @@ pub fn review_panel(
             n => format!("{n} programs are"),
         };
         let text = format!(
-            "{who} pretending to be another kind of file. This is a common way to spread malware."
+            "{who} pretending to be another kind of file. This is a common \
+             way to spread malware."
         );
         note(ui, Tone::Danger, &text, None);
     } else if choice.programs > 0 {
         let text = format!(
-            "{} can run code when opened. Open programs only if you trust the source.",
+            "{} can run code when opened. Open programs only if you trust the \
+             source.",
             count(choice.programs, "file")
         );
         note(ui, Tone::Warning, &text, None);
@@ -239,7 +257,8 @@ pub fn review_panel(
         note(ui, Tone::Danger, &text, None);
     } else if choice.existing > 0 {
         let text = format!(
-            "{} already in this folder. Parts that do not match this torrent will be replaced.",
+            "{} already in this folder. Parts that do not match this torrent \
+             will be replaced.",
             count(choice.existing, "file")
         );
         note(ui, Tone::Warning, &text, None);

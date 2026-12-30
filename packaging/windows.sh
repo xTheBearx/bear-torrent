@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds the Windows zip and setup program, signed if there is a key (see sign.sh):
+# Builds the Windows ZIP and installer. See sign.sh for optional signing.
 # windows.sh VERSION BINARY x64|arm64 OUTPUT_FOLDER
-# Needs nsis, osslsigncode and zip. Runs on Linux, away from code that others wrote,
-# because it can see the signing key.
+# Needs nsis, osslsigncode and zip. Run on Linux, isolated from third-party
+# code, because this script can see the signing key.
 set -euo pipefail
 version=$1 binary=$(realpath "$2") arch=$3 output=$(realpath "$4")
 cd "$(dirname "$0")/.."
@@ -18,6 +18,8 @@ cp integration/{install,uninstall}.ps1 "$work/$name/integration/"
 rm -f "$output/$name.zip"
 (cd "$work" && zip -qr "$output/$name.zip" "$name")
 
-makensis -V2 -WX "-DVERSION=$version" "-DARCH=$arch" "-DBINARY=$work/$name/bear-torrent.exe" \
-  "-DSIGN=$PWD/packaging/sign.sh" "-DOUTPUT=$output/$name-setup.exe" packaging/windows.nsi
+makensis -V2 -WX "-DVERSION=$version" "-DARCH=$arch" \
+  "-DBINARY=$work/$name/bear-torrent.exe" \
+  "-DSIGN=$PWD/packaging/sign.sh" "-DOUTPUT=$output/$name-setup.exe" \
+  packaging/windows.nsi
 bash packaging/sign.sh "$output/$name-setup.exe"

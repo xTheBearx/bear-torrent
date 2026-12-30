@@ -5,7 +5,11 @@ $unpack = Join-Path $PSScriptRoot 'unpack-windows.ps1'
 
 function Test-Source($Folder, $Expected, [hashtable]$Arguments = @{}) {
     # Stop the installer at the copy step, before it sets any associations.
-    function Copy-Item([string]$LiteralPath, [string]$Destination, [switch]$Force) {
+    function Copy-Item(
+        [string]$LiteralPath,
+        [string]$Destination,
+        [switch]$Force
+    ) {
         if ((Get-Content -LiteralPath $LiteralPath -Raw) -ne $Expected) {
             throw "Wrong executable: $LiteralPath"
         }
@@ -27,15 +31,20 @@ function Test-LockedUninstaller {
     $attempts = [ref]0
     function Start-Process {
         $process = [pscustomobject]@{ ExitCode = 0 }
-        $process | Add-Member -MemberType ScriptMethod -Name Dispose -Value {}
+        $process | Add-Member -MemberType ScriptMethod -Name Dispose -Value {
+            return
+        }
         $process
     }
     function Remove-Item([string]$LiteralPath, [switch]$Force) {
         if ($LiteralPath -eq $binary) {
             $attempts.Value++
-            if ($attempts.Value -eq 1) { throw [System.UnauthorizedAccessException]::new('Image in use') }
+            if ($attempts.Value -eq 1) {
+                throw [System.UnauthorizedAccessException]::new('Image in use')
+            }
         }
-        Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Force:$Force
+        $options = @{ LiteralPath = $LiteralPath; Force = $Force }
+        Microsoft.PowerShell.Management\Remove-Item @options
     }
     & (Join-Path $PSScriptRoot 'uninstall.ps1')
     if ($attempts.Value -ne 2 -or (Test-Path -LiteralPath $folder)) {
@@ -51,7 +60,8 @@ try {
     $root = Join-Path $work 'bear-torrent-test'
     $scripts = Join-Path $root 'integration'
     New-Item -ItemType Directory -Path $files, $scripts -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Destination $scripts
+    $installer = Join-Path $PSScriptRoot 'install.ps1'
+    Copy-Item -LiteralPath $installer -Destination $scripts
     $exe = Join-Path $root 'bear-torrent.exe'
     $zip = Join-Path $files 'portable.zip'
     $override = Join-Path $files 'test-setup.exe'
@@ -65,7 +75,8 @@ try {
     $release = Join-Path $root 'target/release'
     New-Item -ItemType Directory -Path $release -Force | Out-Null
     Move-Item -LiteralPath $exe -Destination $release
-    Set-Content -LiteralPath (Join-Path $release 'bear-torrent.exe') -Value 'source' -NoNewline
+    $source = Join-Path $release 'bear-torrent.exe'
+    Set-Content -LiteralPath $source -Value 'source' -NoNewline
     Test-Source $root 'source'
 
     # An ambiguous archive must fail before any program is launched.
@@ -75,7 +86,8 @@ try {
         & $unpack $files (Join-Path $work 'ambiguous')
         throw 'Ambiguous archive accepted'
     } catch {
-        if ($_.Exception.Message -ne 'Expected a single bear-torrent.exe in the ZIP') { throw }
+        $expected = 'Expected a single bear-torrent.exe in the ZIP'
+        if ($_.Exception.Message -ne $expected) { throw }
     }
 } finally {
     $env:LOCALAPPDATA = $oldLocal

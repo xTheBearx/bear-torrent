@@ -1,11 +1,13 @@
-//! Asks a Linux desktop to show a notification, over D-Bus. This is the only message
-//! the app sends that way, so it does without a D-Bus library.
+//! Asks a Linux desktop to show a notification, over D-Bus. This is the only
+//! message the app sends that way, so it does without a D-Bus library.
 
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
-    os::{linux::net::SocketAddrExt, unix::fs::MetadataExt, unix::net::SocketAddr},
+    os::{
+        linux::net::SocketAddrExt, unix::fs::MetadataExt, unix::net::SocketAddr,
+    },
     time::Duration,
 };
 
@@ -80,7 +82,8 @@ fn call(serial: u32, to: &Target, signature: &str, body: Bytes) -> Vec<u8> {
     all.0
 }
 
-/// Wait for the answer to the last call. Other messages, such as signals, are skipped.
+/// Wait for the answer to the last call. Other messages, such as signals, are
+/// skipped.
 fn answer(bus: &mut UnixStream) -> Result<()> {
     loop {
         let mut head = [0; 16];
@@ -129,7 +132,10 @@ fn sockets(address: &str) -> Vec<SocketAddr> {
             match key {
                 "path" => {
                     use std::os::unix::ffi::OsStrExt;
-                    SocketAddr::from_pathname(std::ffi::OsStr::from_bytes(&value)).ok()
+                    SocketAddr::from_pathname(std::ffi::OsStr::from_bytes(
+                        &value,
+                    ))
+                    .ok()
                 }
                 "abstract" => SocketAddr::from_abstract_name(&value).ok(),
                 _ => None,
@@ -140,7 +146,8 @@ fn sockets(address: &str) -> Vec<SocketAddr> {
 }
 
 fn session_bus() -> Result<UnixStream> {
-    let mut found = sockets(&std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default());
+    let mut found =
+        sockets(&std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default());
     if let Some(folder) = std::env::var_os("XDG_RUNTIME_DIR") {
         found.extend(SocketAddr::from_pathname(
             std::path::Path::new(&folder).join("bus"),
@@ -150,10 +157,16 @@ fn session_bus() -> Result<UnixStream> {
     bus.context("no session bus")
 }
 
-fn send(mut bus: UnixStream, title: &str, body: &str, icon: &str) -> Result<()> {
+fn send(
+    mut bus: UnixStream,
+    title: &str,
+    body: &str,
+    icon: &str,
+) -> Result<()> {
     bus.set_read_timeout(Some(PATIENCE))?;
     bus.set_write_timeout(Some(PATIENCE))?;
-    // Log in with the number of the user, in hexadecimal text. The bus checks it itself.
+    // Log in with the number of the user, in hexadecimal text. The bus checks
+    // it itself.
     let user = std::fs::metadata("/proc/self")?.uid().to_string();
     let user: String = user.bytes().map(|b| format!("{b:02x}")).collect();
     bus.write_all(format!("\0AUTH EXTERNAL {user}\r\n").as_bytes())?;
@@ -211,7 +224,10 @@ mod tests {
 
     #[test]
     fn addresses_are_read() {
-        let found = sockets("tcp:host=x;unix:guid=1,path=/run/a%20b;unix:abstract=/tmp/x,guid=2");
+        let found = sockets(
+            "tcp:host=x;unix:guid=1,path=/run/a%20b;\
+             unix:abstract=/tmp/x,guid=2",
+        );
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].as_pathname().unwrap().to_str(), Some("/run/a b"));
         assert_eq!(found[1].as_abstract_name(), Some(&b"/tmp/x"[..]));
@@ -236,7 +252,8 @@ mod tests {
         theirs.shutdown(std::net::Shutdown::Write).unwrap();
         let result = send(ours, "Título", "a\0b", "bear");
         let mut sent = Vec::new();
-        let _ = theirs.read_to_end(&mut sent); // An error if answers were left unread.
+        // An error if answers were left unread.
+        let _ = theirs.read_to_end(&mut sent);
         (result, sent)
     }
 

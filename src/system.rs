@@ -1,4 +1,5 @@
-//! Small questions to the system: the Downloads folder and the free space on a disk.
+//! Small questions to the system: the Downloads folder and the free space on a
+//! disk.
 
 use std::path::{Path, PathBuf};
 
@@ -16,13 +17,19 @@ fn named_downloads(_: Option<&Path>) -> Option<PathBuf> {
         UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath},
     };
     let mut text = std::ptr::null_mut::<u16>();
-    // SAFETY: on success `text` is a string that ends in 0. It is freed either way,
-    // as Windows asks.
+    // SAFETY: on success `text` is a string that ends in 0. It is freed either
+    // way, as Windows asks.
     unsafe {
-        let result = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut text);
+        let result = SHGetKnownFolderPath(
+            &FOLDERID_Downloads,
+            0,
+            std::ptr::null_mut(),
+            &mut text,
+        );
         let path = (result == 0 && !text.is_null()).then(|| {
             let len = (0..).take_while(|i| *text.add(*i) != 0).count();
-            std::ffi::OsString::from_wide(std::slice::from_raw_parts(text, len)).into()
+            std::ffi::OsString::from_wide(std::slice::from_raw_parts(text, len))
+                .into()
         });
         CoTaskMemFree(text.cast());
         path
@@ -73,7 +80,8 @@ pub fn free_space(folder: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
     let mut disk = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: the path ends in 0, and `disk` is only read once the call has filled it.
+    // SAFETY: the path ends in 0, and `disk` is only read once the call has
+    // filled it.
     let disk = unsafe {
         if libc::statvfs(path.as_ptr(), disk.as_mut_ptr()) != 0 {
             return None;
@@ -92,8 +100,10 @@ pub fn free_space(folder: &Path) -> Option<u64> {
     let path: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
     let mut free = 0;
     let none = std::ptr::null_mut();
-    // SAFETY: the path ends in 0, and Windows allows leaving out the other two results.
-    let ok = unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, none, none) };
+    // SAFETY: the path ends in 0, and Windows allows leaving out the other two
+    // results.
+    let ok =
+        unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, none, none) };
     (ok != 0).then_some(free)
 }
 
@@ -113,7 +123,9 @@ mod tests {
     #[test]
     fn the_downloads_folder_is_read_as_desktops_write_it() {
         let read = |value: &str| {
-            let text = format!("# note\nXDG_MUSIC_DIR=\"$HOME/M\"\nXDG_DOWNLOAD_DIR={value}\n");
+            let text = format!(
+                "# note\nXDG_MUSIC_DIR=\"$HOME/M\"\nXDG_DOWNLOAD_DIR={value}\n"
+            );
             from_user_dirs(&text, Path::new("/home/me"))
         };
         assert_eq!(
@@ -124,9 +136,13 @@ mod tests {
             read(r#""/data/a \"b\" \$c""#).unwrap(),
             Path::new("/data/a \"b\" $c")
         );
-        for bad in ["\"$HOME/\"", "\"relative\"", "/unquoted", "\"", "\"\"", ""] {
+        for bad in ["\"$HOME/\"", "\"relative\"", "/unquoted", "\"", "\"\"", ""]
+        {
             assert_eq!(read(bad), None, "{bad}");
         }
-        assert_eq!(from_user_dirs("XDG_MUSIC_DIR=\"/m\"", Path::new("/")), None);
+        assert_eq!(
+            from_user_dirs("XDG_MUSIC_DIR=\"/m\"", Path::new("/")),
+            None
+        );
     }
 }

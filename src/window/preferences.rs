@@ -1,4 +1,5 @@
-//! Read and write the window preferences. Validate saved paths in the startup worker.
+//! Read and write the window preferences. Validate saved paths in the startup
+//! worker.
 
 use super::*;
 
@@ -53,12 +54,16 @@ impl Client {
     }
 
     pub(super) fn save_settings(&mut self, storage: &mut dyn eframe::Storage) {
-        if let Some(folder) = self.folder.to_str().filter(|value| !value.is_empty()) {
+        if let Some(folder) =
+            self.folder.to_str().filter(|value| !value.is_empty())
+        {
             storage.set_string("folder", folder.into());
         }
         storage.set_string("seed", self.seed.to_string());
-        for (key, limit) in [("down", self.limits.down), ("up", self.limits.up)] {
-            storage.set_string(key, limit.map_or(0, NonZeroU32::get).to_string());
+        for (key, limit) in [("down", self.limits.down), ("up", self.limits.up)]
+        {
+            storage
+                .set_string(key, limit.map_or(0, NonZeroU32::get).to_string());
         }
         storage.set_string("network", self.choice.save());
         storage.set_string("zoom", self.zoom.to_string());

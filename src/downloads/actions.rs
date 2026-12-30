@@ -79,7 +79,8 @@ mod tests {
     #[test]
     fn the_buttons_fit_what_is_selected() {
         let offer = |phases: &[Phase]| {
-            let items: Vec<_> = phases.iter().map(|p| Item::fake(1, *p, false)).collect();
+            let items: Vec<_> =
+                phases.iter().map(|p| Item::fake(1, *p, false)).collect();
             let offers = Offers::new(items.iter());
             (offers.run.0, offers.run.1, offers.any.is_ok())
         };
@@ -87,7 +88,10 @@ mod tests {
         assert_eq!(offer(&[]), (Ask::Pause, "Pause", false));
         assert_eq!(offer(&[Stopped, Active]), (Ask::Pause, "Pause", true));
         assert_eq!(offer(&[Failed, Paused]), (Ask::Resume, "Resume", true));
-        assert_eq!(offer(&[Complete, Failed]), (Ask::Resume, "Try again", true));
+        assert_eq!(
+            offer(&[Complete, Failed]),
+            (Ask::Resume, "Try again", true)
+        );
     }
 
     #[test]

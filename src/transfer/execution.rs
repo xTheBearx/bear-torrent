@@ -1,7 +1,10 @@
 //! One worker per transfer. Its job and pause request live across network
 //! changes. Each individual session and handle belongs to just one attempt.
 
-use super::{failure::EngineMessage, preparation, Action, Activity, Job, Progress, Torrent};
+use super::{
+    failure::EngineMessage, preparation, Action, Activity, Job, Progress,
+    Torrent,
+};
 use crate::{
     engine::{Engine, Lease},
     source,
@@ -52,7 +55,11 @@ pub(super) async fn run_cached(
             p.rates = None;
             p.review = None;
             p.started = worker.job.accepted.is_some();
-            p.activity = Activity::connecting(&network.borrow(), p.started, worker.paused);
+            p.activity = Activity::connecting(
+                &network.borrow(),
+                p.started,
+                worker.paused,
+            );
         });
         let lease = tokio::select! {
             biased;
@@ -61,8 +68,9 @@ pub(super) async fn run_cached(
         };
         let mut added = None;
         let changed = async {
-            while *network.borrow_and_update() == lease.network && network.changed().await.is_ok() {
-            }
+            while *network.borrow_and_update() == lease.network
+                && network.changed().await.is_ok()
+            {}
         };
         let end = tokio::select! {
             // Check first. Errors caused by a network change do not count.
@@ -73,7 +81,10 @@ pub(super) async fn run_cached(
         if let Some(id) = added {
             // Network changes cancel attempt(), so cleanup must happen here.
             if lease.session.delete(id, false).await.is_err() {
-                crate::diagnostics::record("Release torrent", "engine cleanup failed");
+                crate::diagnostics::record(
+                    "Release torrent",
+                    "engine cleanup failed",
+                );
             }
         }
         if let Some(end) = end {
@@ -169,13 +180,20 @@ impl Worker<'_> {
             #[cfg(windows)]
             if !matches!(stats.state, State::Initializing { .. }) {
                 if let Some(files) = unmarked.take() {
-                    tokio::task::spawn_blocking(move || crate::safety::mark_from_internet(&files))
-                        .await?;
+                    tokio::task::spawn_blocking(move || {
+                        crate::safety::mark_from_internet(&files)
+                    })
+                    .await?;
                 }
             }
             // Do the per-file accounting outside the channel lock.
             let mut progress = self.updates.borrow().clone();
-            progress.update(&stats, &prepared.chosen, self.paused, self.job.seed)?;
+            progress.update(
+                &stats,
+                &prepared.chosen,
+                self.paused,
+                self.job.seed,
+            )?;
             self.updates.send_replace(progress);
             if stats.finished && !self.job.seed {
                 return Ok(End::Complete);

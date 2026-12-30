@@ -45,7 +45,12 @@ pub enum Work {
     },
 }
 
-pub fn work_button(ui: &mut Ui, work: &mut Work, enabled: bool, words: [&str; 4]) -> bool {
+pub fn work_button(
+    ui: &mut Ui,
+    work: &mut Work,
+    enabled: bool,
+    words: [&str; 4],
+) -> bool {
     let [idle, running, done, failed] = words;
     let p = colors(ui);
     let now = ui.input(|i| i.time);
@@ -64,7 +69,10 @@ pub fn work_button(ui: &mut Ui, work: &mut Work, enabled: bool, words: [&str; 4]
             ui.ctx().request_repaint_after_secs(0.11);
             // The half circle turns.
             let turn = ["◐", "◓", "◑", "◒"][(now / 0.11) as usize % 4];
-            ui.add_enabled(false, egui::Button::new(format!("{turn} {running}")));
+            ui.add_enabled(
+                false,
+                egui::Button::new(format!("{turn} {running}")),
+            );
         }
         Work::Ended { ok, at } if now - at < f64::from(OUTCOME) => {
             ui.ctx().request_repaint_after_secs(OUTCOME);

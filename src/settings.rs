@@ -1,5 +1,5 @@
-//! The settings window. Nothing changes before OK or Apply, except the button that asks
-//! the system to open links with this app.
+//! The settings window. Nothing changes before OK or Apply, except the button
+//! that asks the system to open links with this app.
 
 use crate::{
     background::Pending,
@@ -72,7 +72,11 @@ enum Answer {
 }
 
 impl DefaultApp {
-    fn ask(&mut self, ctx: &egui::Context, work: impl FnOnce() -> Answer + Send + 'static) {
+    fn ask(
+        &mut self,
+        ctx: &egui::Context,
+        work: impl FnOnce() -> Answer + Send + 'static,
+    ) {
         let (tell, answers) = mpsc::channel();
         self.answers = Some(answers);
         let ctx = ctx.clone();
@@ -86,8 +90,13 @@ impl DefaultApp {
         self.update_with(ctx, default_app::now);
     }
 
-    fn update_with(&mut self, ctx: &egui::Context, check: impl FnOnce() -> Opens + Send + 'static) {
-        // Keep a refresh requested while the previous system call is still running.
+    fn update_with(
+        &mut self,
+        ctx: &egui::Context,
+        check: impl FnOnce() -> Opens + Send + 'static,
+    ) {
+        // Keep a refresh requested while the previous system call is still
+        // running.
         let focused = ctx.input(|i| i.focused);
         self.refresh_pending |= focused && !self.focused;
         self.focused = focused;
@@ -98,11 +107,14 @@ impl DefaultApp {
                     self.opens = Some(opens);
                     let at = ctx.input(|i| i.time);
                     (self.work, self.message) = match result {
-                        Ok(Outcome::Done) => (Work::Ended { ok: true, at }, String::new()),
+                        Ok(Outcome::Done) => {
+                            (Work::Ended { ok: true, at }, String::new())
+                        }
                         Ok(Outcome::AskedSystem) => (
                             Work::Idle,
-                            "Windows leaves this choice to you. In the page that opened, choose \
-                         Bear Torrent for .torrent and MAGNET."
+                            "Windows leaves this choice to you. In the page \
+                             that opened, choose Bear Torrent for .torrent \
+                             and MAGNET."
                                 .into(),
                         ),
                         Err(e) => (
@@ -140,8 +152,13 @@ impl DefaultApp {
                 ] {
                     ui.label(name);
                     match ours {
-                        Some(true) => ui.colored_label(p.pass, "✓ open with Bear Torrent"),
-                        Some(false) => ui.colored_label(p.warn, "⚠ do not open with Bear Torrent"),
+                        Some(true) => {
+                            ui.colored_label(p.pass, "✓ open with Bear Torrent")
+                        }
+                        Some(false) => ui.colored_label(
+                            p.warn,
+                            "⚠ do not open with Bear Torrent",
+                        ),
                         None => ui.colored_label(p.idle, "◐ checking…"),
                     };
                     ui.end_row();
@@ -174,7 +191,10 @@ impl DefaultApp {
             let text = RichText::new(&self.message).color(p.text);
             ui.add(egui::Label::new(text).wrap().selectable(true));
         } else if cfg!(windows) && self.work == Work::Idle {
-            ui.weak("Windows may open its Default apps page, where you confirm the choice.");
+            ui.weak(
+                "Windows may open its Default apps page, where you confirm \
+                 the choice.",
+            );
         }
     }
 }
@@ -220,7 +240,8 @@ impl Settings {
         let mut result = Result::default();
         let open = dialog(ctx, "settings", 600., |ui| {
             heading(ui, "Settings");
-            let height = (ui.ctx().content_rect().height() - 130.).clamp(170., 270.);
+            let height =
+                (ui.ctx().content_rect().height() - 130.).clamp(170., 270.);
             let search = egui::Id::unique("search settings");
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
@@ -282,7 +303,8 @@ impl Settings {
         for (page, name, _) in found {
             let p = colors(ui);
             let size = egui::vec2(ui.available_width(), MENU_ROW);
-            let (rect, row) = ui.allocate_exact_size(size, egui::Sense::click());
+            let (rect, row) =
+                ui.allocate_exact_size(size, egui::Sense::click());
             let current = page == self.page;
             let color = if current { p.on_selection } else { p.text };
             if current {
@@ -291,7 +313,9 @@ impl Settings {
                 ui.painter().rect_filled(rect, 0., p.hover);
             }
             Columns::new(rect, &[]).text(ui, 0, name.into(), color);
-            row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, current, name));
+            row.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Tab, true, current, name)
+            });
             if row.has_focus() {
                 let line = egui::Stroke::new(2., p.accent);
                 let inside = egui::StrokeKind::Inside;
@@ -311,7 +335,9 @@ impl Settings {
             .spacing([GAP_GROUP, 6.])
             .show(ui, |ui| {
                 let limits = &mut self.values.limits;
-                for (name, limit) in [("Download", &mut limits.down), ("Upload", &mut limits.up)] {
+                for (name, limit) in
+                    [("Download", &mut limits.down), ("Upload", &mut limits.up)]
+                {
                     let label = ui.label(name);
                     drop_down(ui, &label, 130., limit, &offered, |l| speed(*l));
                     ui.end_row();
@@ -340,7 +366,9 @@ impl Settings {
         if old && self.scan.is_none() {
             self.scan = Some(Pending::start(ui.ctx(), network::adapters));
         }
-        if let Some(result) = self.scan.as_ref().and_then(|scan| scan.poll(ui.ctx())) {
+        if let Some(result) =
+            self.scan.as_ref().and_then(|scan| scan.poll(ui.ctx()))
+        {
             self.scan = None;
             self.adapters_read = Some(Instant::now());
             match result {
@@ -368,10 +396,16 @@ impl Settings {
         let name = |choice: &Choice| match choice {
             Choice::Vpn => "Only a VPN".into(),
             Choice::Any => "Any network, even without a VPN".into(),
-            Choice::Adapter(name) => match self.adapters.iter().find(|a| a.name == *name) {
-                Some(a) => format!("Only {} · {}", safety::clean(&a.name), a.ip),
-                None => format!("Only {} · not connected", safety::clean(name)),
-            },
+            Choice::Adapter(name) => {
+                match self.adapters.iter().find(|a| a.name == *name) {
+                    Some(a) => {
+                        format!("Only {} · {}", safety::clean(&a.name), a.ip)
+                    }
+                    None => {
+                        format!("Only {} · not connected", safety::clean(name))
+                    }
+                }
+            }
         };
         let mut offered = vec![Choice::Vpn];
         let adapters = self.adapters.iter();
@@ -390,20 +424,24 @@ impl Settings {
         });
         match self.values.choice {
             Choice::Vpn => ui.weak(
-                "Downloads never use your normal connection, and wait while the VPN is off. \
-                 If your VPN is on but not found, choose it by name.",
+                "Downloads never use your normal connection, and wait while \
+                 the VPN is off. If your VPN is on but not found, choose it \
+                 by name.",
             ),
-            Choice::Adapter(_) => {
-                ui.weak("Downloads never use another connection, and wait while this one is off.")
-            }
+            Choice::Adapter(_) => ui.weak(
+                "Downloads never use another connection, and wait while this \
+                 one is off.",
+            ),
             Choice::Any => {
-                let text = "Without a VPN, other people in a torrent and its trackers see your \
-                            own IP address.";
+                let text = "Without a VPN, other people in a torrent and its \
+                            trackers see your own IP address.";
                 note(ui, Tone::Warning, text, None);
                 return;
             }
         };
-        ui.weak("The names of trackers are looked up as your system is set up.");
+        ui.weak(
+            "The names of trackers are looked up as your system is set up.",
+        );
     }
 }
 

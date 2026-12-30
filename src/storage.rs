@@ -1,8 +1,8 @@
 //! Lets a torrent be downloaded in part. The engine checks whole pieces, and a
-//! piece can cover the end of one file and the start of the next. On its own the
-//! engine creates every file, including those that were not chosen, to hold such
-//! scraps. Here they go to one temporary file that the system removes, so files
-//! that were not chosen are never created, opened or changed.
+//! piece can cover the end of one file and the start of the next. On its own
+//! the engine creates every file, including those that were not chosen, to hold
+//! such scraps. Here they go to one temporary file that the system removes, so
+//! files that were not chosen are never created, opened or changed.
 
 use anyhow::{Context, Result};
 use librqbit::{
@@ -50,7 +50,8 @@ impl Scraps {
     }
 }
 
-/// Find the scraps that chosen pieces leave in other files, and their total size.
+/// Find the scraps that chosen pieces leave in other files, and their total
+/// size.
 fn scraps(
     files: &FileInfos,
     chosen: &HashSet<usize>,
@@ -95,7 +96,8 @@ impl StorageFactory for Partial {
         shared: &ManagedTorrentShared,
         metadata: &TorrentMetadata,
     ) -> Result<PartialStorage> {
-        let files = FilesystemStorageFactory::default().create(shared, metadata)?;
+        let files =
+            FilesystemStorageFactory::default().create(shared, metadata)?;
         Ok(PartialStorage {
             options: self.clone(),
             files: Box::new(files),
@@ -117,7 +119,12 @@ pub struct PartialStorage {
 }
 
 impl PartialStorage {
-    fn spare(&self, file: usize, offset: u64, len: usize) -> Result<(&File, u64)> {
+    fn spare(
+        &self,
+        file: usize,
+        offset: u64,
+        len: usize,
+    ) -> Result<(&File, u64)> {
         let at = self
             .scraps
             .get(&file)
@@ -128,8 +135,13 @@ impl PartialStorage {
 }
 
 impl TorrentStorage for PartialStorage {
-    fn init(&mut self, shared: &ManagedTorrentShared, metadata: &TorrentMetadata) -> Result<()> {
-        // The engine's own storage leaves padding files alone, so call the others that.
+    fn init(
+        &mut self,
+        shared: &ManagedTorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> Result<()> {
+        // The engine's own storage leaves padding files alone, so call the
+        // others that.
         let mut file_infos = metadata.file_infos.clone();
         for (i, file) in file_infos.iter_mut().enumerate() {
             file.attrs.padding |= !self.options.chosen.contains(&i);
@@ -157,7 +169,12 @@ impl TorrentStorage for PartialStorage {
         Ok(())
     }
 
-    fn pread_exact(&self, file: usize, offset: u64, buf: &mut [u8]) -> Result<()> {
+    fn pread_exact(
+        &self,
+        file: usize,
+        offset: u64,
+        buf: &mut [u8],
+    ) -> Result<()> {
         if self.options.chosen.contains(&file) {
             return self.files.pread_exact(file, offset, buf);
         }
@@ -219,7 +236,8 @@ mod tests {
                 FileInfo {
                     relative_filename: "x".into(),
                     offset_in_torrent: start,
-                    piece_range: (start / piece) as u32..at.div_ceil(piece) as u32,
+                    piece_range: (start / piece) as u32
+                        ..at.div_ceil(piece) as u32,
                     attrs: Default::default(),
                     len: *len,
                 }

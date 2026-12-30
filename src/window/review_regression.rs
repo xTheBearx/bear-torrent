@@ -1,3 +1,5 @@
+//! Regression tests for review, progress and queue state in the window.
+
 use super::*;
 use crate::transfer::{Progress, Transfer};
 

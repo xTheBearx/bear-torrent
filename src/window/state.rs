@@ -2,12 +2,17 @@
 
 use super::*;
 
-fn teller(ctx: &egui::Context, focused: &Arc<AtomicBool>) -> impl FnOnce(News) + Send + 'static {
+fn teller(
+    ctx: &egui::Context,
+    focused: &Arc<AtomicBool>,
+) -> impl FnOnce(News) + Send + 'static {
     let (ctx, focused) = (ctx.clone(), focused.clone());
     move |news| {
         if !focused.load(Ordering::Relaxed) {
             let flash = egui::UserAttentionType::Informational;
-            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(flash));
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                flash,
+            ));
             notify::show(news);
         }
         ctx.request_repaint();
@@ -101,7 +106,9 @@ impl Client {
             .checked_add(1)
         else {
             self.notice =
-                "The download list has an invalid order. Check your saved records.".into();
+                "The download list has an invalid order. Check your saved \
+                 records."
+                    .into();
             return;
         };
         let job = Job {
@@ -119,8 +126,11 @@ impl Client {
 
     pub(super) fn remove(&mut self, id: u64) {
         if let Some(at) = self.items.iter().position(|i| i.id == id) {
-            if let Err(error) = self.items.remove(at).remove(self.store.as_ref()) {
-                self.notice = format!("Could not remove the saved transfer. {error}");
+            if let Err(error) =
+                self.items.remove(at).remove(self.store.as_ref())
+            {
+                self.notice =
+                    format!("Could not remove the saved transfer. {error}");
             }
         }
         if self.page == Page::Item(id) {
@@ -158,12 +168,24 @@ impl Client {
     /// This warning stays visible across page changes, including after Remove.
     pub(super) fn list_warning(&self) -> Option<String> {
         match &self.store {
-            None if self.restore_warning.is_some() => self.restore_warning.clone(),
-            None => Some("The download list is unavailable. Changes will not be saved when you close Bear Torrent.".into()),
-            Some(store) => store.warning().map(|error| format!(
-                "List changes are waiting to be saved. Bear Torrent will retry. {}",
+            None if self.restore_warning.is_some() => {
+                self.restore_warning.clone()
+            }
+            None => Some(
+                "The download list is unavailable. Changes will not be saved \
+                 when you close Bear Torrent."
+                    .into(),
+            ),
+            Some(store) => store
+                .warning()
+                .map(|error| {
+                    format!(
+                "List changes are waiting to be saved. Bear Torrent will \
+                 retry. {}",
                 safety::clean(&error)
-            )).or_else(|| self.restore_warning.clone()),
+            )
+                })
+                .or_else(|| self.restore_warning.clone()),
         }
     }
 
@@ -175,8 +197,8 @@ impl Client {
         })
     }
 
-    /// Whether to go on closing. Asking to close again while the question is open is
-    /// an answer too.
+    /// Whether to go on closing. Asking to close again while the question is
+    /// open is an answer too.
     pub(super) fn may_close(&mut self) -> bool {
         if self.closing == Closing::No && self.unfinished() {
             self.closing = Closing::Asking;

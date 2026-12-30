@@ -1,5 +1,5 @@
-//! The network adapters that transfers can be limited to. Unless the user chooses
-//! otherwise, that is a VPN.
+//! The network adapters that transfers can be limited to. Unless the user
+//! chooses otherwise, that is a VPN.
 
 use network_interface::{NetworkInterface, NetworkInterfaceConfig};
 use std::{
@@ -31,12 +31,14 @@ pub enum Choice {
 pub enum Network {
     Any,
     Only(Adapter),
-    /// The chosen adapter is missing or has no address. Without a name, it is any VPN.
+    /// The chosen adapter is missing or has no address. Without a name, it is
+    /// any VPN.
     Missing(Option<String>),
 }
 
 impl Choice {
-    /// Before an adapter scan finishes, only an explicit unrestricted choice is usable.
+    /// Before an adapter scan finishes, only an explicit unrestricted choice is
+    /// usable.
     pub fn pending(&self) -> Network {
         match self {
             Choice::Any => Network::Any,
@@ -75,20 +77,23 @@ fn usable(ip: IpAddr) -> bool {
     }
 }
 
-/// Networks between someone's own computers. They look like a VPN but do not carry
-/// traffic to the internet, unless set up to. The user can still choose them.
+/// Networks between someone's own computers. They look like a VPN but do not
+/// carry traffic to the internet, unless set up to. The user can still choose
+/// them.
 fn private_mesh(text: &str, ips: &[IpAddr]) -> bool {
     let known = ["tailscale", "zerotier", "hamachi"];
     known.iter().any(|name| text.contains(name))
-        // Tailscale's own range, as macOS gives every VPN the same kind of name.
+        // Tailscale's own range, as macOS gives every VPN the same kind of
+        // name.
         || ips.iter().any(|ip| {
-            matches!(ip, IpAddr::V6(ip) if ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0])
+            let prefix = [0xfd7a, 0x115c, 0xa1e0];
+            matches!(ip, IpAddr::V6(ip) if ip.segments()[..3] == prefix)
         })
 }
 
-/// `text` holds the name of the adapter and, on Windows, of its driver. `tunnel` is what
-/// the system knows about it. A dial-up connection can be the normal way to the internet,
-/// so it only counts when its name says VPN.
+/// `text` holds the name of the adapter and, on Windows, of its driver.
+/// `tunnel` is what the system knows about it. A dial-up connection can be the
+/// normal way to the internet, so it only counts when its name says VPN.
 fn is_vpn(text: &str, tunnel: bool, ips: &[IpAddr]) -> bool {
     let text = text.to_lowercase();
     let named = ["vpn", "wireguard", "tap-windows"]
@@ -97,15 +102,16 @@ fn is_vpn(text: &str, tunnel: bool, ips: &[IpAddr]) -> bool {
     (tunnel || named) && !private_mesh(&text, ips)
 }
 
-/// The driver's name, and whether the adapter is a tunnel. None if it is switched off,
-/// as it can keep its address then.
+/// The driver's name, and whether the adapter is a tunnel. None if it is
+/// switched off, as it can keep its address then.
 #[cfg(windows)]
 fn kind(_: &str, index: u32) -> Option<(String, bool)> {
     use windows_sys::Win32::NetworkManagement::{
         IpHelper::{GetIfEntry2, MIB_IF_ROW2},
         Ndis::IfOperStatusUp,
     };
-    /// IF_TYPE_PROP_VIRTUAL, which WireGuard, Wintun and OpenVPN's new driver use.
+    /// IF_TYPE_PROP_VIRTUAL, which WireGuard, Wintun and OpenVPN's new driver
+    /// use.
     const VIRTUAL: u32 = 53;
     let mut row = MIB_IF_ROW2 {
         InterfaceIndex: index,
@@ -125,21 +131,25 @@ fn kind(_: &str, index: u32) -> Option<(String, bool)> {
 
 #[cfg(target_os = "linux")]
 fn kind(name: &str, _: u32) -> Option<(String, bool)> {
-    let read = |file| std::fs::read_to_string(format!("/sys/class/net/{name}/{file}"));
+    let read =
+        |file| std::fs::read_to_string(format!("/sys/class/net/{name}/{file}"));
     // Whether the first bit is set.
     let first_bit = |file| {
         let text = read(file).ok()?;
-        let bits = u32::from_str_radix(text.trim().trim_start_matches("0x"), 16);
+        let bits =
+            u32::from_str_radix(text.trim().trim_start_matches("0x"), 16);
         Some(bits.ok()? & 1 != 0)
     };
-    // IFF_UP. The state also covers an unplugged cable, and is "unknown" for many VPNs.
+    // IFF_UP. The state also covers an unplugged cable, and is "unknown" for
+    // many VPNs.
     let down = read("operstate").is_ok_and(|text| text.trim() == "down");
     if down || first_bit("flags") == Some(false) {
         return None;
     }
     // IFF_TUN. Virtual machines use the other kind, IFF_TAP.
     let tun = first_bit("tun_flags") == Some(true);
-    let wireguard = read("uevent").is_ok_and(|text| text.contains("DEVTYPE=wireguard"));
+    let wireguard =
+        read("uevent").is_ok_and(|text| text.contains("DEVTYPE=wireguard"));
     Some((String::new(), tun || wireguard))
 }
 
@@ -156,7 +166,8 @@ pub fn adapters() -> anyhow::Result<Vec<Adapter>> {
     let mut found = BTreeMap::<String, (u32, Vec<IpAddr>)>::new();
     for nic in NetworkInterface::show()? {
         let ips = nic.addr.iter().map(|a| a.ip());
-        let ips = ips.filter(|ip| !nic.internal && !ip.is_loopback() && usable(*ip));
+        let ips =
+            ips.filter(|ip| !nic.internal && !ip.is_loopback() && usable(*ip));
         let entry = found.entry(nic.name).or_insert((nic.index, Vec::new()));
         entry.1.extend(ips);
     }
@@ -195,10 +206,12 @@ fn resolve(
         Choice::Vpn => {
             let mut adapters = scan()?;
             adapters.retain(|a| a.vpn);
-            // With several, prefer the one that carries the system's own traffic.
+            // With several, prefer the one that carries the system's own
+            // traffic.
             let main = (adapters.len() > 1).then(outgoing).flatten();
             let main = adapters.iter().position(|a| Some(a.ip) == main);
-            (!adapters.is_empty()).then(|| adapters.swap_remove(main.unwrap_or(0)))
+            (!adapters.is_empty())
+                .then(|| adapters.swap_remove(main.unwrap_or(0)))
         }
     };
     Ok(found.map(Network::Only).unwrap_or_else(|| choice.pending()))
@@ -240,13 +253,22 @@ mod tests {
     }
 
     #[test]
-    fn scan_failure_is_distinct_from_no_adapters_and_never_relaxes_the_choice() {
+    fn scan_failure_is_distinct_from_no_adapters_and_never_relaxes_the_choice()
+    {
         assert_eq!(find(&Choice::Any).unwrap(), Network::Any);
-        let failed = || Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into());
+        let failed = || {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)
+                .into())
+        };
         for choice in [Choice::Vpn, Choice::Adapter("preferred".into())] {
-            assert!(resolve(&choice, failed).unwrap_err().is::<std::io::Error>());
+            assert!(resolve(&choice, failed)
+                .unwrap_err()
+                .is::<std::io::Error>());
             assert!(matches!(choice.pending(), Network::Missing(_)));
-            assert_eq!(resolve(&choice, || Ok(vec![])).unwrap(), choice.pending());
+            assert_eq!(
+                resolve(&choice, || Ok(vec![])).unwrap(),
+                choice.pending()
+            );
         }
         assert_eq!(
             resolve(&Choice::Any, || panic!("must not scan")).unwrap(),
@@ -259,7 +281,8 @@ mod tests {
         for text in [None, Some(""), Some("junk"), Some("vpn")] {
             assert_eq!(Choice::load(text.map(String::from)), Choice::Vpn);
         }
-        for choice in [Choice::Vpn, Choice::Any, Choice::Adapter("any".into())] {
+        for choice in [Choice::Vpn, Choice::Any, Choice::Adapter("any".into())]
+        {
             assert_eq!(Choice::load(Some(choice.save())), choice);
         }
     }

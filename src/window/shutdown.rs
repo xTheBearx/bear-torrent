@@ -1,4 +1,5 @@
-//! Close only after the writer acknowledges the final snapshot or the user opts out.
+//! Close only after the writer acknowledges the final snapshot or the user opts
+//! out.
 
 use super::*;
 use std::time::Instant;
@@ -60,18 +61,26 @@ impl Client {
         match reply.try_recv() {
             Ok(Ok(())) => self.finish_close(ctx),
             Ok(Err(error)) => {
-                self.shutdown = Shutdown::Failed(safety::clean(&format!("{error:#}")))
+                self.shutdown =
+                    Shutdown::Failed(safety::clean(&format!("{error:#}")))
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.shutdown = Shutdown::Failed("The list writer stopped.".into());
+                self.shutdown =
+                    Shutdown::Failed("The list writer stopped.".into());
             }
-            Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(50)),
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50))
+            }
         }
     }
 
-    /// Keep drawing while waiting and prevent edits to a list being restored or flushed.
+    /// Keep drawing while waiting and prevent edits to a list being restored or
+    /// flushed.
     pub(super) fn show_blocking_status(&mut self, ui: &mut egui::Ui) -> bool {
-        if self.shutdown.idle() && self.startup.is_none() && self.picker.is_none() {
+        if self.shutdown.idle()
+            && self.startup.is_none()
+            && self.picker.is_none()
+        {
             return false;
         }
         egui::CentralPanel::default().show(ui, |ui| {
@@ -100,15 +109,21 @@ impl Client {
                 }
             };
             if allow_discard {
-                ui.label("If you close now, recent changes to the download list may be lost.");
+                ui.label(
+                    "If you close now, recent changes to the download list \
+                     may be lost.",
+                );
             }
             ui.add_space(8.);
             ui.horizontal_wrapped(|ui| {
-                if matches!(self.shutdown, Shutdown::Failed(_)) && ui.button("Retry").clicked() {
+                let failed = matches!(self.shutdown, Shutdown::Failed(_));
+                if failed && ui.button("Retry").clicked() {
                     self.begin_flush(ui.ctx());
                 } else if ui.button("Keep open").clicked() {
                     self.shutdown = Shutdown::Idle;
-                } else if allow_discard && ui.button("Close without saving").clicked() {
+                } else if allow_discard
+                    && ui.button("Close without saving").clicked()
+                {
                     self.finish_close(ui.ctx());
                 }
             });

@@ -1,10 +1,12 @@
 //! Toolbars, view switching and status bar actions.
 
 use super::{focus_line, line, tool};
-use crate::theme::{colors, semibold, BAR_BUTTON, INDICATOR, MARK_LINE, VIEW_NAME};
+use crate::theme::{
+    colors, semibold, BAR_BUTTON, INDICATOR, MARK_LINE, VIEW_NAME,
+};
 use eframe::egui::{
-    self, Color32, FontId, Frame, Margin, Rect, Response, RichText, Role, Sense, Stroke,
-    StrokeKind, Ui, WidgetInfo,
+    self, Color32, FontId, Frame, Margin, Rect, Response, RichText, Role,
+    Sense, Stroke, StrokeKind, Ui, WidgetInfo,
 };
 
 pub fn bar(fill: Color32) -> Frame {
@@ -32,7 +34,9 @@ fn draw(ui: &Ui, icon: Icon, rect: Rect, color: Color32) {
             &[(2., 10.5), (2., 14.), (14., 14.), (14., 10.5)],
         ],
         Icon::Add => &[&[(8., 2.5), (8., 13.5)], &[(2.5, 8.), (13.5, 8.)]],
-        Icon::Back => &[&[(14., 8.), (2.5, 8.)], &[(7., 3.5), (2.5, 8.), (7., 12.5)]],
+        Icon::Back => {
+            &[&[(14., 8.), (2.5, 8.)], &[(7., 3.5), (2.5, 8.), (7., 12.5)]]
+        }
     };
     for points in lines {
         let points: Vec<_> = points.iter().map(|(x, y)| at(*x, *y)).collect();
@@ -48,10 +52,11 @@ fn draw(ui: &Ui, icon: Icon, rect: Rect, color: Color32) {
 pub fn view(ui: &mut Ui, icon: Icon, text: &str, current: bool) -> Response {
     let p = colors(ui);
     let font = FontId::new(VIEW_NAME, semibold());
-    let name = ui
-        .painter()
-        .layout_no_wrap(text.into(), font, Color32::PLACEHOLDER);
-    let size = egui::vec2(name.size().x + 18. + 6. + 24., ui.available_height());
+    let name =
+        ui.painter()
+            .layout_no_wrap(text.into(), font, Color32::PLACEHOLDER);
+    let size =
+        egui::vec2(name.size().x + 18. + 6. + 24., ui.available_height());
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let color = if current || response.hovered() {
         p.text
@@ -61,32 +66,41 @@ pub fn view(ui: &mut Ui, icon: Icon, text: &str, current: bool) -> Response {
     let left = egui::pos2(rect.left() + 12., rect.center().y - 9.);
     let square = Rect::from_min_size(left, egui::Vec2::splat(18.));
     draw(ui, icon, square, color);
-    let at = egui::pos2(square.right() + 6., rect.center().y - name.size().y / 2.);
+    let at =
+        egui::pos2(square.right() + 6., rect.center().y - name.size().y / 2.);
     ui.painter().galley(at, name, color);
     if current {
         let mark = rect.with_min_y(rect.bottom() - MARK_LINE);
         ui.painter().rect_filled(mark, 0., p.accent);
     }
-    response.widget_info(|| WidgetInfo::selected(Role::Tab, true, current, text));
+    response
+        .widget_info(|| WidgetInfo::selected(Role::Tab, true, current, text));
     focus_line(ui, &response);
     response
 }
 
 /// A button that is only an icon. `about` says what it does, with its keys.
-pub fn icon_button(ui: &mut Ui, enabled: bool, icon: Icon, about: &str) -> Response {
+pub fn icon_button(
+    ui: &mut Ui,
+    enabled: bool,
+    icon: Icon,
+    about: &str,
+) -> Response {
     let p = colors(ui);
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(BAR_BUTTON), sense);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(BAR_BUTTON), sense);
     if enabled && response.hovered() {
         let edge = line(p.button_border);
         ui.painter()
             .rect(rect, 2., p.hover, edge, StrokeKind::Inside);
     }
-    let square = Rect::from_center_size(rect.center(), egui::Vec2::splat(INDICATOR));
+    let square =
+        Rect::from_center_size(rect.center(), egui::Vec2::splat(INDICATOR));
     draw(ui, icon, square, if enabled { p.text } else { p.disabled });
     focus_line(ui, &response);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, about));

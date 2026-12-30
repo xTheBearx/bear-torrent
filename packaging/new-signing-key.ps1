@@ -1,6 +1,5 @@
-# Makes your personal key for signing the Windows files and helps you store it as
-# GitHub Actions secrets. Run it once, on your own PC. The key is never written to a
-# file here, so GitHub holds the only copy unless you use -Backup.
+# Create a Windows signing key and store it as GitHub Actions secrets.
+# Run once on your own PC. GitHub holds the only copy unless you use -Backup.
 param(
     [string]$Name = 'xTheBearx', # Shown by Windows as the publisher.
     [string]$Repository = 'xTheBearx/bear-torrent',
@@ -16,11 +15,18 @@ $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
 $uses = [Security.Cryptography.OidCollection]::new()
 [void]$uses.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3'))
 $x509 = 'Security.Cryptography.X509Certificates'
-$request.CertificateExtensions.Add((New-Object "$x509.X509BasicConstraintsExtension" $false, $false, 0, $true))
-$request.CertificateExtensions.Add((New-Object "$x509.X509KeyUsageExtension" 'DigitalSignature', $true))
-$request.CertificateExtensions.Add((New-Object "$x509.X509EnhancedKeyUsageExtension" $uses, $true))
+$basic = "$x509.X509BasicConstraintsExtension"
+$usage = "$x509.X509KeyUsageExtension"
+$enhanced = "$x509.X509EnhancedKeyUsageExtension"
+$extensions = $request.CertificateExtensions
+$extensions.Add((New-Object $basic $false, $false, 0, $true))
+$extensions.Add((New-Object $usage 'DigitalSignature', $true))
+$extensions.Add((New-Object $enhanced $uses, $true))
 $now = [DateTimeOffset]::UtcNow
-$certificate = $request.CreateSelfSigned($now.AddDays(-1), $now.AddYears($Years))
+$certificate = $request.CreateSelfSigned(
+    $now.AddDays(-1),
+    $now.AddYears($Years)
+)
 
 $random = [byte[]]::new(24)
 $source = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -28,7 +34,8 @@ $source.GetBytes($random)
 $password = [Convert]::ToBase64String($random)
 $pfx = $certificate.Export('Pfx', $password)
 if ($Backup) {
-    $Backup = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Backup)
+    $paths = $ExecutionContext.SessionState.Path
+    $Backup = $paths.GetUnresolvedProviderPathFromPSPath($Backup)
     if (Test-Path -LiteralPath $Backup) { throw "$Backup already exists" }
     [IO.File]::WriteAllBytes($Backup, $pfx)
 }
@@ -41,11 +48,13 @@ try {
         Set-Clipboard $secret[1]
         Write-Host "`nThe value of $($secret[0]) is on the clipboard."
         Write-Host "Open $page"
-        Write-Host "Name: $($secret[0])   Secret: paste   Then choose Add secret."
+        Write-Host ("Name: $($secret[0])   Secret: paste   " +
+            'Then choose Add secret.')
         [void](Read-Host 'Press Enter when it is saved')
     }
 } finally {
     Set-Clipboard ' '
 }
 if ($Backup) { Write-Host "Backup: $Backup`nIts password: $password" }
-Write-Host "`nDone. The next release is signed by '$Name'. Fingerprint: $($certificate.Thumbprint)"
+Write-Host ("`nDone. The next release is signed by '$Name'. " +
+    "Fingerprint: $($certificate.Thumbprint)")

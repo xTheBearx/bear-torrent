@@ -7,7 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// A refusal remains recognizable even if presentation text or error context changes.
+/// A refusal remains recognizable even if presentation text or error context
+/// changes.
 #[derive(Debug)]
 pub struct Blocked(pub String);
 
@@ -31,13 +32,15 @@ pub enum Risk {
 
 /// Characters that hide or reorder text on screen.
 fn deceptive(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    c.is_control()
+        || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Text from peers, trackers or a torrent made safe to show on one line.
 pub fn clean(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out: String = line.chars().filter(|c| !deceptive(*c)).take(300).collect();
+    let mut out: String =
+        line.chars().filter(|c| !deceptive(*c)).take(300).collect();
     if out.len() < line.len() && out.chars().count() == 300 {
         out.push('…');
     }
@@ -65,17 +68,20 @@ fn check_name(name: &str, windows: bool) -> Result<()> {
         Blocked("a file name in this torrent is too long.".into())
     );
     if windows {
-        // Windows treats these as devices, other drives, hidden streams, special
-        // folders or a different file from the one named.
+        // Windows treats these as devices, other drives, hidden streams,
+        // special folders or a different file from the one named.
         let stem = name.split('.').next().unwrap_or(name).trim_end();
         let stem = stem.to_uppercase();
         let numbered = |prefix| {
             stem.strip_prefix(prefix).is_some_and(|n: &str| {
-                n.chars().count() == 1 && n.contains(|c: char| "123456789¹²³".contains(c))
+                n.chars().count() == 1
+                    && n.contains(|c: char| "123456789¹²³".contains(c))
             })
         };
-        let device = matches!(&*stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-            || numbered("COM")
+        let device = matches!(
+            &*stem,
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || numbered("COM")
             || numbered("LPT");
         ensure!(
             !device
@@ -116,7 +122,8 @@ pub fn check_paths(paths: &[Vec<String>], windows: bool) -> Result<()> {
         ensure!(
             !parts[0].starts_with('.'),
             Blocked(format!(
-                "“{}” would be a hidden file or folder, which can change your settings.",
+                "“{}” would be a hidden file or folder, which can change your \
+                 settings.",
                 clean(&parts[0])
             ))
         );
@@ -147,7 +154,8 @@ pub fn check_paths(paths: &[Vec<String>], windows: bool) -> Result<()> {
 #[cfg(unix)]
 pub fn most_open_files() -> usize {
     const SPARE: u64 = 256; // Peers, trackers and the window itself.
-    let limit = rlimit::increase_nofile_limit(MAX_FILES as u64 + SPARE).unwrap_or(1024);
+    let limit =
+        rlimit::increase_nofile_limit(MAX_FILES as u64 + SPARE).unwrap_or(1024);
     limit.saturating_sub(SPARE).try_into().unwrap_or(usize::MAX)
 }
 
@@ -168,12 +176,16 @@ pub fn check_disk(
             Ok(meta) => ensure!(
                 meta.is_dir(),
                 Blocked(format!(
-                    "“{}” in the download folder is a link or a file, not a folder.",
+                    "“{}” in the download folder is a link or a file, not a \
+                     folder.",
                     clean(&parent.display().to_string())
                 ))
             ),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e).with_context(|| format!("Cannot check “{shown}”")),
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("Cannot check “{shown}”"));
+            }
         }
         folders.insert(parent.to_path_buf());
     }
@@ -190,8 +202,8 @@ pub fn check_disk(
             ensure!(
                 meta.len() <= len,
                 Blocked(format!(
-                    "“{shown}” already exists and is a different, larger file. \
-                 Move it or choose another folder."
+                    "“{shown}” already exists and is a different, larger \
+                     file. Move it or choose another folder."
                 ))
             );
             Ok(Some(meta))
@@ -202,24 +214,81 @@ pub fn check_disk(
 }
 
 pub fn risk(name: &str) -> Option<Risk> {
-    #[rustfmt::skip]
     const PROGRAMS: &[&str] = &[
         // Windows
-        "exe", "com", "scr", "pif", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse",
-        "wsf", "wsh", "hta", "msi", "msp", "msix", "appx", "appinstaller", "cpl", "dll", "sys",
-        "reg", "lnk", "url", "inf", "scf", "chm", "jar", "gadget", "application", "library-ms",
-        "search-ms", "settingcontent-ms", "msc", "xll", "one", "diagcab", "rdp",
+        "exe",
+        "com",
+        "scr",
+        "pif",
+        "bat",
+        "cmd",
+        "ps1",
+        "psm1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "hta",
+        "msi",
+        "msp",
+        "msix",
+        "appx",
+        "appinstaller",
+        "cpl",
+        "dll",
+        "sys",
+        "reg",
+        "lnk",
+        "url",
+        "inf",
+        "scf",
+        "chm",
+        "jar",
+        "gadget",
+        "application",
+        "library-ms",
+        "search-ms",
+        "settingcontent-ms",
+        "msc",
+        "xll",
+        "one",
+        "diagcab",
+        "rdp",
         // Documents with macros
-        "docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam", "ppsm",
+        "docm",
+        "dotm",
+        "xlsm",
+        "xltm",
+        "xlam",
+        "pptm",
+        "potm",
+        "ppam",
+        "ppsm",
         // Linux and macOS
-        "sh", "bash", "run", "desktop", "appimage", "deb", "rpm", "flatpakref", "snap", "py",
-        "pl", "command", "app", "dmg", "pkg", "apk",
+        "sh",
+        "bash",
+        "run",
+        "desktop",
+        "appimage",
+        "deb",
+        "rpm",
+        "flatpakref",
+        "snap",
+        "py",
+        "pl",
+        "command",
+        "app",
+        "dmg",
+        "pkg",
+        "apk",
     ];
-    #[rustfmt::skip]
     const HARMLESS: &[&str] = &[
-        "jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "mkv", "avi", "mov", "webm", "wmv",
-        "mp3", "flac", "ogg", "wav", "m4a", "pdf", "epub", "txt", "nfo", "srt", "doc", "docx",
-        "xls", "xlsx", "ppt", "pptx", "zip", "rar", "7z", "iso", "html",
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "mkv", "avi", "mov",
+        "webm", "wmv", "mp3", "flac", "ogg", "wav", "m4a", "pdf", "epub",
+        "txt", "nfo", "srt", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+        "zip", "rar", "7z", "iso", "html",
     ];
     let name = name.trim_end_matches(['.', ' ']).to_lowercase();
     if name == "desktop.ini" {
@@ -230,7 +299,8 @@ pub fn risk(name: &str) -> Option<Risk> {
         return None;
     }
     let inner = stem.trim_end().rsplit_once('.').map(|(_, e)| e.trim());
-    let disguised = inner.is_some_and(|e| HARMLESS.contains(&e)) || stem.contains("    ");
+    let disguised =
+        inner.is_some_and(|e| HARMLESS.contains(&e)) || stem.contains("    ");
     Some(if disguised {
         Risk::Disguised
     } else {
@@ -322,7 +392,9 @@ mod tests {
         }
         assert!(check_paths(&paths(&["r/A", "r/a"]), true).is_err());
         assert!(check_paths(&paths(&["r/a/b", "r/a"]), false).is_err());
-        assert!(check_paths(&vec![vec!["a".into()]; MAX_FILES + 1], false).is_err());
+        assert!(
+            check_paths(&vec![vec!["a".into()]; MAX_FILES + 1], false).is_err()
+        );
     }
 
     #[test]
@@ -332,7 +404,9 @@ mod tests {
         fs::write(at("part"), [0; 10]).unwrap();
         fs::create_dir(at("folder")).unwrap();
         let mut folders = HashSet::new();
-        let mut check = |p: &str, len| check_disk(dir.path(), Path::new(p), len, &mut folders);
+        let mut check = |p: &str, len| {
+            check_disk(dir.path(), Path::new(p), len, &mut folders)
+        };
         assert!(check("part", 10).unwrap().is_some());
         assert!(check("new/file", 10).unwrap().is_none());
         assert!(check("part", 9).is_err(), "larger than the torrent's file");
@@ -357,7 +431,10 @@ mod tests {
         assert_eq!(risk("run.sh"), Some(Risk::Program));
         assert_eq!(risk("movie.mp4.exe"), Some(Risk::Disguised));
         assert_eq!(risk("movie.mp4 .scr"), Some(Risk::Disguised));
-        assert_eq!(risk("movie                    .exe"), Some(Risk::Disguised));
+        assert_eq!(
+            risk("movie                    .exe"),
+            Some(Risk::Disguised)
+        );
         for fine in ["movie.mp4", "linux.iso", "README", "exe", "v1.2.tar.gz"] {
             assert_eq!(risk(fine), None, "{fine}");
         }

@@ -39,7 +39,9 @@ impl Command {
             Self::Filter => ctrl(Key::F),
             Self::Downloads => ctrl(Key::Num1),
             Self::Add => ctrl(Key::Num2),
-            Self::Back => Some(KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft)),
+            Self::Back => {
+                Some(KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft))
+            }
             Self::Settings(settings::Page::Network) => ctrl(Key::Comma),
             Self::Help => only(Key::F1),
             Self::Do(Ask::Show) => only(Key::Enter),
@@ -66,9 +68,13 @@ impl Client {
         };
         match ask {
             Ask::Show => self.page = Page::Item(id),
-            Ask::Pause if downloads::can_pause(&progress) => send(Action::Pause),
+            Ask::Pause if downloads::can_pause(&progress) => {
+                send(Action::Pause)
+            }
             Ask::Resume if phase == Phase::Paused => send(Action::Resume),
-            Ask::Resume if matches!(phase, Phase::Stopped | Phase::Failed) => self.start(id, ctx),
+            Ask::Resume if matches!(phase, Phase::Stopped | Phase::Failed) => {
+                self.start(id, ctx)
+            }
             Ask::Pause | Ask::Resume => {}
             Ask::Remove => self.remove(id),
             Ask::OpenFolder => {
@@ -113,7 +119,9 @@ impl Client {
             Command::Diagnostics if self.data_directory.is_none() => {
                 Err("No data folder is available.")
             }
-            Command::SelectAll | Command::Filter if !list => Err("Show the downloads first."),
+            Command::SelectAll | Command::Filter if !list => {
+                Err("Show the downloads first.")
+            }
             Command::Back if list => Err("This is the first page."),
             _ => Ok(()),
         }
@@ -132,7 +140,9 @@ impl Client {
                 self.page = Page::Add;
                 self.focus_source = true;
             }
-            Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Command::Quit => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+            }
             Command::Do(ask) => self.act_on_chosen(ask, ctx),
             Command::Run => self.act_on_chosen(self.offers().run.0, ctx),
             Command::SelectAll => self.table.select_all(&self.items),
@@ -148,7 +158,8 @@ impl Client {
                     choice: self.choice.clone(),
                     theme: self.theme,
                 };
-                self.dialog = Dialog::Settings(Box::new(Settings::new(values, page)));
+                self.dialog =
+                    Dialog::Settings(Box::new(Settings::new(values, page)));
             }
             Command::Help => self.dialog = Dialog::Help,
             Command::About => self.dialog = Dialog::About,
@@ -181,7 +192,10 @@ impl Client {
     pub(super) fn shortcuts(&mut self, ui: &egui::Ui) {
         let ctx = ui.ctx();
         let menu = egui::Popup::is_any_open(ctx);
-        if !matches!(self.dialog, Dialog::None) || self.closing != Closing::No || menu {
+        if !matches!(self.dialog, Dialog::None)
+            || self.closing != Closing::No
+            || menu
+        {
             return;
         }
         // Keys that also do something in a field or on a button.

@@ -13,7 +13,9 @@ use crate::{
     transfer::{Action, Job, News, Phase},
     widgets::{open_folder, path_label, review_panel, saved_speed},
 };
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText, ThemePreference};
+use eframe::egui::{
+    self, Key, KeyboardShortcut, Modifiers, RichText, ThemePreference,
+};
 use std::{
     collections::{HashMap, VecDeque},
     num::NonZeroU32,
@@ -33,6 +35,7 @@ mod preferences;
 mod review_regression;
 mod shutdown;
 mod state;
+mod status;
 #[cfg(test)]
 mod tests;
 mod view;

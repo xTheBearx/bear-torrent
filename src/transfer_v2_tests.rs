@@ -1,5 +1,6 @@
-//! BitTorrent v2. The torrents in testdata were made by libtorrent 2.1.3 from the files
-//! below, so accepting these files as complete means that both agree on every hash.
+//! BitTorrent v2. The torrents in testdata were made by libtorrent 2.1.3 from
+//! the files below, so accepting these files as complete means that both agree
+//! on every hash.
 
 use super::*;
 use crate::{
@@ -9,8 +10,8 @@ use crate::{
 };
 use anyhow::Context;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, ListOnlyResponse, Session,
-    TorrentStatsState as State,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, ListOnlyResponse,
+    Session, TorrentStatsState as State,
 };
 use std::{
     fs,
@@ -58,7 +59,10 @@ fn write_files(base: &Path) {
 }
 
 /// Share files that are already complete.
-async fn share(torrent: &'static [u8], base: &Path) -> Result<(SocketAddr, Arc<Session>)> {
+async fn share(
+    torrent: &'static [u8],
+    base: &Path,
+) -> Result<(SocketAddr, Arc<Session>)> {
     let server = open_session(&Network::Any, Limits::default(), true).await?;
     // An explicit folder is used as it is, without the torrent's name.
     let set = base.join("set");
@@ -79,7 +83,8 @@ async fn share(torrent: &'static [u8], base: &Path) -> Result<(SocketAddr, Arc<S
     Ok((([127, 0, 0, 1], port).into(), server))
 }
 
-/// Download the files whose name the filter accepts. Pauses at the end and seeds again.
+/// Download the files whose name the filter accepts. Pauses at the end and
+/// seeds again.
 async fn download(
     input: &str,
     folder: &Path,
@@ -159,7 +164,9 @@ async fn v2_torrents_are_downloaded_repaired_and_shared() -> Result<()> {
 
         // Damage the middle, the short last block and the length.
         let at = |name: &str| dst.path().join("set").join(name);
-        for (i, name, byte) in [(5, "f-many", 32768 * 3 + 9), (7, "sub/h-end", 20000)] {
+        for (i, name, byte) in
+            [(5, "f-many", 32768 * 3 + 9), (7, "sub/h-end", 20000)]
+        {
             let mut bytes = content(i);
             bytes[byte] ^= 1;
             fs::write(at(name), bytes)?;
@@ -183,7 +190,8 @@ async fn v2_torrents_are_downloaded_repaired_and_shared() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn v2_piece_hashes_come_in_parts() -> Result<()> {
     let src = tempfile::tempdir()?;
-    let bytes: Vec<_> = (0..16384 * 512 + 5).map(|i| (i * 3 % 251) as u8).collect();
+    let bytes: Vec<_> =
+        (0..16384 * 512 + 5).map(|i| (i * 3 % 251) as u8).collect();
     fs::write(src.path().join("large.bin"), &bytes)?;
     let (addr, server) = share(LARGE, src.path()).await?;
     let dst = tempfile::tempdir()?;
@@ -193,7 +201,10 @@ async fn v2_piece_hashes_come_in_parts() -> Result<()> {
     Ok(())
 }
 
-async fn list(input: AddTorrent<'static>, peer: Option<SocketAddr>) -> Result<ListOnlyResponse> {
+async fn list(
+    input: AddTorrent<'static>,
+    peer: Option<SocketAddr>,
+) -> Result<ListOnlyResponse> {
     let session = open_session(&Network::Any, Limits::default(), true).await?;
     let options = AddTorrentOptions {
         list_only: true,
@@ -201,7 +212,9 @@ async fn list(input: AddTorrent<'static>, peer: Option<SocketAddr>) -> Result<Li
         ..Default::default()
     };
     let limit = Duration::from_secs(20);
-    let found = tokio::time::timeout(limit, session.add_torrent(input, Some(options))).await??;
+    let found =
+        tokio::time::timeout(limit, session.add_torrent(input, Some(options)))
+            .await??;
     match found {
         AddTorrentResponse::ListOnly(found) => Ok(found),
         _ => anyhow::bail!("not a list"),
@@ -233,8 +246,9 @@ async fn hybrid_torrents_are_used_as_v1() -> Result<()> {
     Ok(())
 }
 
-/// Stand between two peers and change messages from the second. The message starts at
-/// its type. Can also translate the hash in the greetings. Counts connections.
+/// Stand between two peers and change messages from the second. The message
+/// starts at its type. Can also translate the hash in the greetings. Counts
+/// connections.
 fn change_messages(
     to: SocketAddr,
     change: impl Fn(&mut Vec<u8>) + Clone + Send + 'static,
@@ -327,14 +341,16 @@ async fn wrong_v2_data_from_a_peer_is_refused() -> Result<()> {
         |m| *m.last_mut().unwrap() ^= u8::from(m[0] == 20 && m[1] == 3),
         |m| {
             if m[0] == 22 {
-                *m = b"\x14\x03d8:msg_typei1e5:piecei0e10:total_sizei1eex".to_vec();
+                *m = b"\x14\x03d8:msg_typei1e5:piecei0e10:total_sizei1eex"
+                    .to_vec();
             }
         },
     ];
     for (i, change) in changes.into_iter().enumerate() {
         let (count, port) = change_messages(addr, change, None);
         let result = list(source::parse(V2_LINK)?, Some(port)).await;
-        let error = result.err().with_context(|| format!("{i} was accepted"))?;
+        let error =
+            result.err().with_context(|| format!("{i} was accepted"))?;
         // Every known peer was tried and none could help.
         assert!(format!("{error:#}").contains("exhausted"), "{i}: {error:#}");
         assert!(count.load(std::sync::atomic::Ordering::SeqCst) > 0);
@@ -379,15 +395,20 @@ async fn hostile_v2_torrents_are_refused() -> Result<()> {
     let mut wrong_layer = V2.to_vec();
     // Past the root and "64:", into the first hash.
     wrong_layer[start + layers.len() + 32 + 10] ^= 1;
-    let nested = |depth| [b"d1:x".repeat(depth), b"de".to_vec(), b"e".repeat(depth)].concat();
+    let nested = |depth| {
+        [b"d1:x".repeat(depth), b"de".to_vec(), b"e".repeat(depth)].concat()
+    };
     let many: Vec<u8> = (0..100_000)
         .flat_map(|i| format!("6:{i:06}d0:d6:lengthi0eee").into_bytes())
         .collect();
     let long = [b"250:".to_vec(), vec![b'n'; 250], b"d".to_vec()].concat();
-    let long_paths = [b"d", &*long.repeat(100), &many, &b"e".repeat(101)].concat();
-    let one = b"d0:d6:lengthi1e11:pieces root32:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxee";
-    let named =
-        |name: &str| [b"d", format!("{}:{name}", name.len()).as_bytes(), one, b"e"].concat();
+    let long_paths =
+        [b"d", &*long.repeat(100), &many, &b"e".repeat(101)].concat();
+    let one =
+        b"d0:d6:lengthi1e11:pieces root32:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxee";
+    let named = |name: &str| {
+        [b"d", format!("{}:{name}", name.len()).as_bytes(), one, b"e"].concat()
+    };
     assert!(list(AddTorrent::from_bytes(with_tree(&named("ok"))), None)
         .await
         .is_ok());
@@ -441,6 +462,11 @@ async fn hostile_v2_torrents_are_refused() -> Result<()> {
         assert!(format!("{error:#}").contains(reason), "{reason}: {error:#}");
     }
 
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn damaged_v2_metadata_exercises_both_parser_outcomes() -> Result<()> {
     // Any other damage may be harmless, but must not crash.
     let session = open_session(&Network::Any, Limits::default(), true).await?;
     let mut accepted = 0;
@@ -593,7 +619,8 @@ async fn review_regression_retry_after_source_file_moved() -> Result<()> {
         .unwrap()
         .commands
         .send(Action::Begin(HashSet::new()))?;
-    let mut snapshot = review_wait_for(&item, |p| p.phase() == Phase::Complete).await?;
+    let mut snapshot =
+        review_wait_for(&item, |p| p.phase() == Phase::Complete).await?;
     assert_eq!(snapshot.phase(), Phase::Complete, "{:?}", snapshot.activity);
     item.sync(Some(&store), true)?;
     // Simulate a terminal transfer failure after the user accepted the review.
@@ -634,8 +661,10 @@ async fn review_regression_resume_while_adapter_is_missing() -> Result<()> {
         rx.wait_for(|p| p.phase() == Phase::Paused && p.ready())
             .await?;
         engine.choose(Allow::Adapter("test-unavailable".into()));
-        rx.wait_for(|p| matches!(p.activity, Activity::Waiting { .. }) && !p.ready())
-            .await?;
+        rx.wait_for(|p| {
+            matches!(p.activity, Activity::Waiting { .. }) && !p.ready()
+        })
+        .await?;
         assert_eq!(rx.borrow().phase(), Phase::Paused);
         // A reconnect first checks the files again. The paused state must
         // survive the check even though the engine is still initializing.
@@ -646,8 +675,10 @@ async fn review_regression_resume_while_adapter_is_missing() -> Result<()> {
             .clone();
         assert_eq!(paused.phase(), Phase::Paused, "{:?}", paused.activity);
         engine.choose(Allow::Adapter("test-unavailable".into()));
-        rx.wait_for(|p| matches!(p.activity, Activity::Waiting { .. }) && !p.ready())
-            .await?;
+        rx.wait_for(|p| {
+            matches!(p.activity, Activity::Waiting { .. }) && !p.ready()
+        })
+        .await?;
         task.commands.send(Action::Resume)?;
         rx.wait_for(|p| {
             p.phase() == Phase::Active
@@ -736,7 +767,10 @@ async fn review_regression_skipped_file_does_not_block_restart() -> Result<()> {
             let result = updates.wait_for(|p| p.phase().ended()).await?.clone();
             assert_eq!(result.phase(), expected, "{:?}", result.activity);
         }
-        assert_eq!(fs::read(src.path().join("set/b-byte"))?, b"other user file");
+        assert_eq!(
+            fs::read(src.path().join("set/b-byte"))?,
+            b"other user file"
+        );
         Ok::<_, anyhow::Error>(())
     };
     tokio::time::timeout(Duration::from_secs(15), work).await??;

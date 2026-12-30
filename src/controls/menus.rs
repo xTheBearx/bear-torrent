@@ -5,7 +5,13 @@ use crate::theme::{colors, MENU_ROW};
 use eframe::egui::{self, Rect, Role, Sense, Ui, WidgetInfo};
 
 /// One command in a menu. Returns true, and closes the menu, when it is chosen.
-pub fn menu_row(ui: &mut Ui, enabled: bool, on: bool, text: &str, keys: &str) -> bool {
+pub fn menu_row(
+    ui: &mut Ui,
+    enabled: bool,
+    on: bool,
+    text: &str,
+    keys: &str,
+) -> bool {
     let p = colors(ui);
     let size = egui::vec2(ui.available_width(), MENU_ROW);
     let sense = if enabled {
@@ -24,7 +30,10 @@ pub fn menu_row(ui: &mut Ui, enabled: bool, on: bool, text: &str, keys: &str) ->
         (p.disabled, p.disabled)
     };
     if on {
-        let mark = Rect::from_min_size(rect.min + egui::vec2(6., 0.), egui::vec2(18., MENU_ROW));
+        let mark = Rect::from_min_size(
+            rect.min + egui::vec2(6., 0.),
+            egui::vec2(18., MENU_ROW),
+        );
         words(ui, mark, "✓".into(), color);
     }
     let end = rect.right() - 8.;
@@ -37,7 +46,9 @@ pub fn menu_row(ui: &mut Ui, enabled: bool, on: bool, text: &str, keys: &str) ->
         keys.into(),
         weak,
     );
-    response.widget_info(|| WidgetInfo::selected(Role::MenuItem, enabled, on, text));
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::MenuItem, enabled, on, text)
+    });
     let chosen = enabled && response.clicked();
     if chosen {
         ui.close();

@@ -53,7 +53,8 @@ impl Table {
         let filter = self.filter.trim().to_lowercase();
         move |item| {
             self.selected.contains(&item.id)
-                && (filter.is_empty() || matches_filter(&item.progress(), &filter))
+                && (filter.is_empty()
+                    || matches_filter(&item.progress(), &filter))
         }
     }
 
@@ -61,7 +62,8 @@ impl Table {
     fn order(&self, items: &[Item]) -> Vec<(u64, Progress)> {
         let filter = self.filter.trim().to_lowercase();
         let all = items.iter().rev().map(|i| (i.id, i.progress()));
-        let mut all: Vec<_> = all.filter(|(_, p)| matches_filter(p, &filter)).collect();
+        let mut all: Vec<_> =
+            all.filter(|(_, p)| matches_filter(p, &filter)).collect();
         if let Some((column, direction)) = self.sort {
             sort_rows(&mut all, column, direction);
         }
@@ -88,7 +90,9 @@ impl Table {
         let filter = self.filter.trim().to_lowercase();
         self.selected = items
             .iter()
-            .filter(|item| filter.is_empty() || matches_filter(&item.progress(), &filter))
+            .filter(|item| {
+                filter.is_empty() || matches_filter(&item.progress(), &filter)
+            })
             .map(|item| item.id)
             .collect();
     }
@@ -96,7 +100,10 @@ impl Table {
     /// Forget hidden rows so that clearing a filter cannot bring a stale
     /// selection or Shift anchor back into a later command.
     fn retain_visible(&mut self, ids: &[u64]) {
-        if self.selected.is_empty() && self.cursor.is_none() && self.anchor.is_none() {
+        if self.selected.is_empty()
+            && self.cursor.is_none()
+            && self.anchor.is_none()
+        {
             return;
         }
         let visible: HashSet<_> = ids.iter().copied().collect();
@@ -118,8 +125,11 @@ impl Table {
     /// A click or a key goes to this one.
     fn go(&mut self, id: u64, ids: &[u64], extend: bool, toggle: bool) {
         let at = |id: Option<u64>| ids.iter().position(|i| Some(*i) == id);
-        if let (true, Some(from), Some(to)) = (extend, at(self.anchor), at(Some(id))) {
-            self.selected = ids[from.min(to)..=from.max(to)].iter().copied().collect();
+        if let (true, Some(from), Some(to)) =
+            (extend, at(self.anchor), at(Some(id)))
+        {
+            self.selected =
+                ids[from.min(to)..=from.max(to)].iter().copied().collect();
         } else if toggle {
             if !self.selected.remove(&id) {
                 self.selected.insert(id);
@@ -142,13 +152,15 @@ mod tests {
 
     #[test]
     fn rows_are_filtered_and_sorted() {
-        let phases = [Phase::Active, Phase::Failed, Phase::Complete, Phase::Active];
+        let phases =
+            [Phase::Active, Phase::Failed, Phase::Complete, Phase::Active];
         let items: Vec<_> = (1..)
             .zip(phases)
             .map(|(id, phase)| Item::fake(id, phase, false))
             .collect();
         let mut table = Table::default();
-        let ids = |t: &Table| t.order(&items).iter().map(|r| r.0).collect::<Vec<_>>();
+        let ids =
+            |t: &Table| t.order(&items).iter().map(|r| r.0).collect::<Vec<_>>();
         assert_eq!(ids(&table), [4, 3, 2, 1]);
         // Equal ones keep their order.
         table.cycle_sort(Column::Name);

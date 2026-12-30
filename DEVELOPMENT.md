@@ -59,6 +59,39 @@ Open the resulting `.dmg` and drag Bear Torrent to Applications. The packaging s
 
 The app distinguishes an unreadable list from an empty one and reports skipped entries while retaining their original error causes. The [diagnostic writer](src/diagnostics.rs) uses a bounded queue and rotates the log at 256 KiB. It may drop events if the queue fills or the disk is unavailable. Log only fixed operation names and error categories. Keep raw engine errors and any identifiers out of the logs.
 
+## Source quality
+
+Use the [Bear code quality standard][standard] and the
+[shared checker][checker]. The initial baseline is zero required findings.
+Run the checker with its default limits and no exemptions. Review the
+recommendations separately. Keep Rust formatting at 80 columns using the
+checked-in `rustfmt.toml`. Format integration scripts at the same width.
+
+With a trusted Bear Design checkout alongside this project, install its
+parser dependencies in your Python environment once. Then run both the
+source checks and the full suite from this repository.
+
+```sh
+python3 -m pip install -r ../bear-design/tools/requirements-parsers.txt
+python3 integration/check.py --bear-design ../bear-design
+```
+
+For reproducibility, use Bear Design revision `e16ef15`. Add `--offline`
+when Cargo dependencies are cached. The checker scans handwritten source,
+tests and installation scripts. The separate inventory check covers vendored
+crates. Rust import cycles and the behaviour of platform-specific installers
+still need review on the relevant platform.
+
+Keep progress painting and remove-button handling separate from row
+selection in [the download table](src/downloads/table.rs). Derive connection
+text and warning state from one snapshot in [the status bar](src/window/status.rs).
+When editing [transfer preparation](src/transfer/preparation.rs), preserve
+the disk recheck after review. A newly appeared file must never be treated
+as an approved overwrite merely because the number of files stayed the same.
+
+[standard]: https://github.com/xTheBearx/bear-design/blob/e16ef15/CODE_QUALITY.md
+[checker]: https://github.com/xTheBearx/bear-design/blob/e16ef15/CHECKS.md
+
 ## Local checks
 
 Install Python 3.11 or later and the Rust components with `rustup component add rustfmt clippy`. Run the following from the repository root. On Windows, use `py -3` in place of `python3` and install PowerShell 7. On Linux, install `gio` and `xdg-mime`.

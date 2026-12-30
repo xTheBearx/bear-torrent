@@ -1,3 +1,5 @@
+//! Read local torrent files and normalize magnet links.
+
 use anyhow::{bail, ensure, Result};
 use librqbit::AddTorrent;
 use std::{io::Read, path::PathBuf};
@@ -12,7 +14,9 @@ pub fn magnet(input: &str) -> Result<String> {
     );
     let url = Url::parse(input)?;
     ensure!(
-        url.scheme() == "magnet" && url.host().is_none() && url.path().is_empty(),
+        url.scheme() == "magnet"
+            && url.host().is_none()
+            && url.path().is_empty(),
         "Expected magnet:?xt=urn:btih:..."
     );
     let mut v1 = None;
@@ -24,15 +28,18 @@ pub fn magnet(input: &str) -> Result<String> {
                 .get(..9)
                 .is_some_and(|s| s.eq_ignore_ascii_case("urn:btih:")) =>
             {
-                // The engine only decodes uppercase base32. Hex is case-insensitive.
+                // The engine only decodes uppercase base32. Hex is
+                // case-insensitive.
                 let hash = value[9..].to_ascii_uppercase();
                 ensure!(
                     v1.is_none()
-                        && ((hash.len() == 40 && hash.bytes().all(|c| c.is_ascii_hexdigit()))
+                        && ((hash.len() == 40
+                            && hash.bytes().all(|c| c.is_ascii_hexdigit()))
                             || (hash.len() == 32
                                 && hash
                                     .bytes()
-                                    .all(|c| c.is_ascii_alphabetic() || matches!(c, b'2'..=b'7')))),
+                                    .all(|c| c.is_ascii_alphabetic()
+                                        || matches!(c, b'2'..=b'7')))),
                     "Invalid or duplicate torrent hash"
                 );
                 v1 = Some(format!("urn:btih:{hash}"));
@@ -43,15 +50,18 @@ pub fn magnet(input: &str) -> Result<String> {
                 .is_some_and(|s| s.eq_ignore_ascii_case("urn:btmh:1220")) =>
             {
                 let hash = value[13..].to_ascii_lowercase();
-                let valid =
-                    v2.is_none() && hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit());
+                let valid = v2.is_none()
+                    && hash.len() == 64
+                    && hash.bytes().all(|c| c.is_ascii_hexdigit());
                 v2 = Some(valid.then(|| format!("urn:btmh:1220{hash}")));
             }
             "tr" => {
                 // Skip trackers the engine cannot use, such as wss:// ones from
-                // WebTorrent links. Other trackers and DHT can still find peers.
+                // WebTorrent links. Other trackers and DHT can still find
+                // peers.
                 let usable = Url::parse(&value).is_ok_and(|t| {
-                    matches!(t.scheme(), "http" | "https" | "udp") && t.host().is_some()
+                    matches!(t.scheme(), "http" | "https" | "udp")
+                        && t.host().is_some()
                 });
                 if usable {
                     trackers.push(value);
@@ -88,7 +98,9 @@ pub fn local_path(input: &str) -> Result<PathBuf> {
     // Windows accepts either slash, and \??\ as a longer spelling.
     let slashes = name.replace('\\', "/");
     ensure!(
-        !slashes.starts_with("//") && !slashes.starts_with("/??/") && !name.contains("://"),
+        !slashes.starts_with("//")
+            && !slashes.starts_with("/??/")
+            && !name.contains("://"),
         "Network paths are disabled"
     );
     ensure!(
@@ -119,7 +131,8 @@ pub fn parse(input: &str) -> Result<AddTorrent<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const LINK: &str = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+    const LINK: &str =
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
 
     #[test]
     fn keeps_trackers_but_drops_external_sources() {
@@ -135,7 +148,8 @@ mod tests {
     #[test]
     fn skips_unusable_trackers() {
         let link = magnet(&format!(
-            "{LINK}&tr=wss%3A%2F%2Fweb.example&tr=&tr=host%3A80&tr=file:///tmp/bad&tr=udp%3A%2F%2Fgood.example%3A80"
+            "{LINK}&tr=wss%3A%2F%2Fweb.example&tr=&tr=host%3A80\
+             &tr=file:///tmp/bad&tr=udp%3A%2F%2Fgood.example%3A80"
         ))
         .unwrap();
         assert_eq!(link.matches("tr=").count(), 1);
@@ -164,7 +178,10 @@ mod tests {
         let v2 = format!("xt=urn:btmh:1220{hash}");
         for link in [
             format!("magnet:?{v2}&dn=x"),
-            format!("magnet:?{}", v2.to_ascii_uppercase().replace("XT=", "xt=")),
+            format!(
+                "magnet:?{}",
+                v2.to_ascii_uppercase().replace("XT=", "xt=")
+            ),
         ] {
             let clean = magnet(&link).unwrap();
             assert_eq!(magnet(&clean).unwrap(), clean);
@@ -196,7 +213,9 @@ mod tests {
     /// it accepts must be a clean link that the engine reads the same way.
     #[test]
     fn mangled_links_are_refused_or_cleaned() {
-        let base = format!("{LINK}&dn=a%20b&tr=udp%3A%2F%2Fexample.org%3A80&xs=http://x&so=1");
+        let base = format!(
+            "{LINK}&dn=a%20b&tr=udp%3A%2F%2Fexample.org%3A80&xs=http://x&so=1"
+        );
         let bits = [
             "%",
             "%00",
@@ -240,11 +259,16 @@ mod tests {
             let Ok(link) = magnet(&text) else { continue };
             accepted += 1;
             assert_eq!(magnet(&link).unwrap(), link);
-            assert!(librqbit::Magnet::parse(&link).unwrap().as_id20().is_some());
+            assert!(librqbit::Magnet::parse(&link)
+                .unwrap()
+                .as_id20()
+                .is_some());
             for (key, value) in Url::parse(&link).unwrap().query_pairs() {
                 match &*key {
                     "xt" => {}
-                    "tr" => assert!(Url::parse(&value).unwrap().host().is_some()),
+                    "tr" => {
+                        assert!(Url::parse(&value).unwrap().host().is_some())
+                    }
                     other => panic!("{other} was kept from {text:?}"),
                 }
             }

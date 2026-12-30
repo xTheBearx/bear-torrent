@@ -2,11 +2,13 @@
 
 use crate::transfer::News;
 
-/// Set up for this app by the Windows installers. Without it Windows shows nothing.
+/// Set up for this app by the Windows installers. Without it Windows shows
+/// nothing.
 #[cfg(windows)]
 const APP_ID: &str = "BearTorrent";
 
-/// Linux desktops read the text as markup, and a torrent's name could contain some.
+/// Linux desktops read the text as markup, and a torrent's name could contain
+/// some.
 #[cfg(target_os = "linux")]
 fn plain(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -32,7 +34,9 @@ pub fn show(news: News) {
             note.app_id(APP_ID);
             // Without this macOS says that another app sent it.
             #[cfg(target_os = "macos")]
-            let _ = notify_rust::set_application("io.github.xthebearx.bear-torrent");
+            let _ = notify_rust::set_application(
+                "io.github.xthebearx.bear-torrent",
+            );
             let _ = note.show();
         }
     });

@@ -24,9 +24,14 @@ pub fn dialog_buttons(ui: &mut Ui, buttons: &[(&str, bool)]) -> Option<usize> {
     clicked
 }
 
-/// A question or a set of choices over the window. Returns false when Esc or a click
-/// beside it closes it.
-pub fn dialog(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui)) -> bool {
+/// A question or a set of choices over the window. Returns false when Esc or a
+/// click beside it closes it.
+pub fn dialog(
+    ctx: &egui::Context,
+    id: &str,
+    width: f32,
+    add: impl FnOnce(&mut Ui),
+) -> bool {
     let style = ctx.global_style();
     let frame = Frame::new()
         .fill(style.visuals.panel_fill)
@@ -45,5 +50,6 @@ pub fn dialog(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut U
 /// Enter was pressed, and no button would take it.
 pub fn enter(ui: &Ui, field: Option<egui::Id>) -> bool {
     let focus = ui.memory(|m| m.focused());
-    (focus.is_none() || focus == field) && ui.input(|i| i.key_pressed(Key::Enter))
+    (focus.is_none() || focus == field)
+        && ui.input(|i| i.key_pressed(Key::Enter))
 }

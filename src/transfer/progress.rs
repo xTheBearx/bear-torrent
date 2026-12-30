@@ -58,7 +58,11 @@ pub enum Activity {
 }
 
 impl Activity {
-    pub(super) fn connecting(network: &Network, accepted: bool, paused: bool) -> Self {
+    pub(super) fn connecting(
+        network: &Network,
+        accepted: bool,
+        paused: bool,
+    ) -> Self {
         match network {
             Network::Missing(name) => Self::Waiting {
                 network: name.as_deref().map(safety::clean),
@@ -88,7 +92,11 @@ impl Activity {
         }
     }
 
-    fn from_stats(stats: &TorrentStats, paused: bool, seed: bool) -> Result<Self> {
+    fn from_stats(
+        stats: &TorrentStats,
+        paused: bool,
+        seed: bool,
+    ) -> Result<Self> {
         Ok(match stats.state {
             State::Initializing { .. } => Self::Checking { paused },
             State::Paused => Self::Paused,
@@ -162,7 +170,10 @@ impl Progress {
     pub fn ready(&self) -> bool {
         matches!(
             self.activity,
-            Activity::Paused | Activity::Downloading | Activity::Seeding | Activity::Finishing
+            Activity::Paused
+                | Activity::Downloading
+                | Activity::Seeding
+                | Activity::Finishing
         )
     }
 
@@ -222,7 +233,12 @@ mod tests {
                 activity,
                 ..Default::default()
             };
-            assert_eq!((p.phase(), p.ready()), (phase, ready), "{:?}", p.activity);
+            assert_eq!(
+                (p.phase(), p.ready()),
+                (phase, ready),
+                "{:?}",
+                p.activity
+            );
         }
     }
 
@@ -279,7 +295,10 @@ mod tests {
         p.activity = Activity::connecting(&network, true, false);
         for paused in [true, false, true] {
             p.activity.set_paused(paused);
-            assert_eq!(p.activity, Activity::connecting(&network, true, paused));
+            assert_eq!(
+                p.activity,
+                Activity::connecting(&network, true, paused)
+            );
             assert_eq!(
                 p.phase(),
                 if paused { Phase::Paused } else { Phase::Active }

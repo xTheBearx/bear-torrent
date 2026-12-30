@@ -37,18 +37,28 @@ pub(super) fn compare_done(a: &Progress, b: &Progress) -> Ordering {
     }
 }
 
-pub(super) fn sort_rows(rows: &mut [(u64, Progress)], column: Column, direction: Direction) {
+pub(super) fn sort_rows(
+    rows: &mut [(u64, Progress)],
+    column: Column,
+    direction: Direction,
+) {
     // Format a title or state at most once per row, even when many rows tie.
-    let text = |rows: &mut [(u64, Progress)], key: fn(&Progress) -> String| match direction {
-        Direction::Ascending => rows.sort_by_cached_key(|(_, p)| key(p)),
-        Direction::Descending => rows.sort_by_cached_key(|(_, p)| Reverse(key(p))),
+    let text = |rows: &mut [(u64, Progress)], key: fn(&Progress) -> String| {
+        match direction {
+            Direction::Ascending => rows.sort_by_cached_key(|(_, p)| key(p)),
+            Direction::Descending => {
+                rows.sort_by_cached_key(|(_, p)| Reverse(key(p)))
+            }
+        }
     };
-    let numeric = |rows: &mut [(u64, Progress)], compare: fn(&Progress, &Progress) -> Ordering| {
-        rows.sort_by(|(_, a), (_, b)| match direction {
-            Direction::Ascending => compare(a, b),
-            Direction::Descending => compare(b, a),
-        });
-    };
+    let numeric =
+        |rows: &mut [(u64, Progress)],
+         compare: fn(&Progress, &Progress) -> Ordering| {
+            rows.sort_by(|(_, a), (_, b)| match direction {
+                Direction::Ascending => compare(a, b),
+                Direction::Descending => compare(b, a),
+            });
+        };
     match column {
         Column::Name => text(rows, |p| title(p).to_lowercase()),
         Column::State => text(rows, activity_text),

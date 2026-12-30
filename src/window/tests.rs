@@ -1,3 +1,5 @@
+//! Exercise desktop commands and rendering with temporary storage.
+
 use super::*;
 
 pub(super) fn client(store: Option<Store>, links: &[&str]) -> Client {
@@ -110,6 +112,9 @@ async fn the_same_torrent_is_not_added_twice() {
     // The first one is still saved.
     assert_eq!(client.store.as_ref().unwrap().load().len(), 1);
     client.act(1, Ask::Remove, &egui::Context::default());
-    assert!(client.items.is_empty() && client.store.as_ref().unwrap().load().is_empty());
+    assert!(
+        client.items.is_empty()
+            && client.store.as_ref().unwrap().load().is_empty()
+    );
     assert_eq!(client.page, Page::List);
 }

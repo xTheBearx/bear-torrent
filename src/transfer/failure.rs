@@ -20,7 +20,9 @@ impl Failure {
         }
         let message = || {
             let details = format!("{error:#}");
-            safety::clean(details.split("Stack backtrace:").next().unwrap_or_default())
+            safety::clean(
+                details.split("Stack backtrace:").next().unwrap_or_default(),
+            )
         };
         for cause in error.chain() {
             if let Some(err) = cause.downcast_ref::<io::Error>() {
@@ -33,7 +35,9 @@ impl Failure {
         let detail = message();
         if error.is::<safety::Blocked>() {
             Self::Blocked(detail)
-        } else if error.is::<EngineMessage>() && Self::reported_full(&error.to_string()) {
+        } else if error.is::<EngineMessage>()
+            && Self::reported_full(&error.to_string())
+        {
             Self::DiskFull
         } else {
             Self::Other(detail)
@@ -41,7 +45,8 @@ impl Failure {
     }
 
     // librqbit's TorrentStats::error is already a string. Keep this fallback
-    // confined to that boundary. A local path or a context line is not an errno.
+    // confined to that boundary. A local path or a context line is not an
+    // errno.
     fn reported_full(message: &str) -> bool {
         message.lines().any(|line| {
             let line = line.trim_end();
@@ -78,12 +83,16 @@ impl std::error::Error for EngineMessage {}
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::DiskFull => f.write_str("The disk is full. Free some space, then try again."),
+            Self::DiskFull => f.write_str(
+                "The disk is full. Free some space, then try again.",
+            ),
             Self::Blocked(reason) => f.write_str(reason),
-            Self::WorkerStopped => {
-                f.write_str("The torrent engine stopped unexpectedly. Try again.")
+            Self::WorkerStopped => f.write_str(
+                "The torrent engine stopped unexpectedly. Try again.",
+            ),
+            Self::Io(_, reason) | Self::Other(reason) => {
+                write!(f, "Transfer failed: {reason}")
             }
-            Self::Io(_, reason) | Self::Other(reason) => write!(f, "Transfer failed: {reason}"),
         }
     }
 }
@@ -94,8 +103,10 @@ mod tests {
 
     #[test]
     fn typed_errors_survive_context_and_translation() {
-        let io = io::Error::new(io::ErrorKind::StorageFull, "Espace insuffisant");
-        let full = anyhow::Error::new(io).context("Could not save /private/download");
+        let io =
+            io::Error::new(io::ErrorKind::StorageFull, "Espace insuffisant");
+        let full =
+            anyhow::Error::new(io).context("Could not save /private/download");
         assert_eq!(Failure::classify(&full), Failure::DiskFull);
 
         let io = io::Error::from(io::ErrorKind::PermissionDenied);
@@ -114,15 +125,22 @@ mod tests {
 
     #[test]
     fn engine_messages_are_one_readable_line() {
-        let raw = format!("error writing to file 0\n\nCaused by:\n    No space left on device (os error {})\n\nStack backtrace:\n   0: foo", if cfg!(windows) {112} else {28});
+        let code = if cfg!(windows) { 112 } else { 28 };
+        let raw = format!(
+            "error writing to file 0\n\nCaused by:\n    No space left on \
+             device (os error {code})\n\nStack backtrace:\n   0: foo"
+        );
         let error = anyhow::Error::new(EngineMessage(raw));
         assert_eq!(Failure::classify(&error), Failure::DiskFull);
-        let error = anyhow::anyhow!("bad\n\nCaused by:\n    reason\n\nStack backtrace:\n   0: foo");
+        let error = anyhow::anyhow!(
+            "bad\n\nCaused by:\n    reason\n\nStack backtrace:\n   0: foo"
+        );
         assert_eq!(
             Failure::classify(&error).to_string(),
             "Transfer failed: bad Caused by: reason"
         );
-        let blocked = anyhow::Error::new(safety::Blocked("example".into())).context("review");
+        let blocked = anyhow::Error::new(safety::Blocked("example".into()))
+            .context("review");
         let text_only = anyhow::anyhow!("Blocked for safety: example");
         assert!(matches!(Failure::classify(&text_only), Failure::Other(_)));
         assert!(matches!(Failure::classify(&blocked), Failure::Blocked(_)));

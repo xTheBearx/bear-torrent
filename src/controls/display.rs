@@ -2,10 +2,12 @@
 
 use super::{line, width_of, words};
 use crate::theme::{
-    bold, colors, BODY, CARD_EDGE, CARD_HEIGHT, FIGURE, GAP_GROUP, LIST_ROW, SMALL,
+    bold, colors, BODY, CARD_EDGE, CARD_HEIGHT, FIGURE, GAP_GROUP, LIST_ROW,
+    SMALL,
 };
 use eframe::egui::{
-    self, Color32, FontId, Rect, RichText, Role, Sense, StrokeKind, Ui, WidgetInfo,
+    self, Color32, FontId, Rect, RichText, Role, Sense, StrokeKind, Ui,
+    WidgetInfo,
 };
 
 /// The title of a group: small spaced capitals.
@@ -30,16 +32,18 @@ pub fn note(ui: &mut Ui, tone: Tone, text: &str, button: Option<&str>) -> bool {
     let all = ui.available_width();
     let wide = button.map_or(0., |b| width_of(ui, b) + 20.);
     let gap = if button.is_some() { GAP_GROUP } else { 0. };
-    let words = egui::WidgetText::from(RichText::new(text).color(color)).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Wrap),
-        (all - 20. - 18. - gap - wide).max(80.),
-        egui::TextStyle::Body,
-    );
-    let inside = words
-        .size()
-        .y
-        .max(if button.is_some() { LIST_ROW } else { 0. });
+    let words = egui::WidgetText::from(RichText::new(text).color(color))
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Wrap),
+            (all - 20. - 18. - gap - wide).max(80.),
+            egui::TextStyle::Body,
+        );
+    let inside =
+        words
+            .size()
+            .y
+            .max(if button.is_some() { LIST_ROW } else { 0. });
     let size = egui::vec2(all, inside + 14.);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
@@ -54,7 +58,10 @@ pub fn note(ui: &mut Ui, tone: Tone, text: &str, button: Option<&str>) -> bool {
     ui.painter()
         .galley(egui::pos2(left + 18., top), words, color);
     button.is_some_and(|button| {
-        let at = egui::pos2(rect.right() - 10. - wide, rect.center().y - LIST_ROW / 2.);
+        let at = egui::pos2(
+            rect.right() - 10. - wide,
+            rect.center().y - LIST_ROW / 2.,
+        );
         let place = Rect::from_min_size(at, egui::vec2(wide, LIST_ROW));
         // `ui.put` would move what follows up beside the button.
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(place));
@@ -63,7 +70,14 @@ pub fn note(ui: &mut Ui, tone: Tone, text: &str, button: Option<&str>) -> bool {
 }
 
 /// One figure at a glance, with the color of its state at the left edge.
-pub fn card(ui: &mut Ui, width: f32, color: Color32, title: &str, figure: &str, detail: &str) {
+pub fn card(
+    ui: &mut Ui,
+    width: f32,
+    color: Color32,
+    title: &str,
+    figure: &str,
+    detail: &str,
+) {
     let p = colors(ui);
     let size = egui::vec2(width, CARD_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
@@ -117,7 +131,10 @@ impl Columns {
         let mut right = row.right();
         let mut all = Vec::new();
         for width in widths.iter().rev() {
-            all.push(Rect::from_x_y_ranges(right - width..=right, row.y_range()));
+            all.push(Rect::from_x_y_ranges(
+                right - width..=right,
+                row.y_range(),
+            ));
             right -= width;
         }
         all.push(row.with_max_x(right));

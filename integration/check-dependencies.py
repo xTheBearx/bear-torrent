@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Look for known security problems in the libraries Bear Torrent uses.
 
-Asks https://osv.dev, which includes the Rust security database, about every library
-built into the program on any system, including the patched ones in vendor/. Fails if
-one has a security problem. Libraries that are only unmaintained are listed as notes.
+Ask https://osv.dev about libraries built on any platform, including local
+patches in vendor/. OSV includes the Rust security database. Security problems
+fail the check. Libraries that are only unmaintained are listed as notes.
 """
 
 import json
@@ -35,25 +35,57 @@ def fixes(problem, name):
     return ", ".join(sorted(set(found))) or "none yet"
 
 
-def main():
+def libraries():
+    """List distinct Cargo dependencies or a single requested version."""
     if len(sys.argv) > 1:
-        # For testing: check-dependencies.py NAME VERSION
-        used = [(sys.argv[1], sys.argv[2])]
-    else:
-        tree = subprocess.run(
-            "cargo tree --locked --target all -e normal,build --prefix none --format {p}".split(),
-            check=True, capture_output=True, text=True,
-        ).stdout
-        words = [line.split() for line in tree.splitlines() if line]
-        used = sorted({(w[0], w[1].removeprefix("v")) for w in words} - {("bear-torrent", words[0][1][1:])})
-    assert used, "no libraries found"
+        return [(sys.argv[1], sys.argv[2])]
+    command = (
+        "cargo tree --locked --target all -e normal,build "
+        "--prefix none --format {p}"
+    )
+    tree = subprocess.run(
+        command.split(), check=True, capture_output=True, text=True
+    ).stdout
+    words = [line.split() for line in tree.splitlines() if line]
+    return sorted(
+        {(w[0], w[1].removeprefix("v")) for w in words}
+        - {("bear-torrent", words[0][1][1:])}
+    )
 
-    reply = ask("querybatch", {"queries": [
-        {"version": version, "package": {"name": name, "ecosystem": "crates.io"}}
+
+def query(used):
+    queries = [
+        {
+            "version": version,
+            "package": {"name": name, "ecosystem": "crates.io"},
+        }
         for name, version in used
-    ]})["results"]
+    ]
+    reply = ask("querybatch", {"queries": queries})["results"]
     assert len(reply) == len(used), "incomplete reply"
+    return reply
 
+
+def report(problem, name, version, names):
+    """Print the workflow annotation and return whether it is an error."""
+    note = any(
+        (a.get("database_specific") or {}).get("informational")
+        for a in problem["affected"]
+    )
+    why = next((ACCEPTED[n] for n in names if n in ACCEPTED), None)
+    kind = "notice" if note or why else "error"
+    reason = f" Accepted: {why}" if why else ""
+    print(
+        f"::{kind}::{name} {version}: {problem.get('summary', '')} "
+        f"({problem['id']}, fixed in: {fixes(problem, name)}){reason}"
+    )
+    return kind == "error"
+
+
+def main():
+    used = libraries()
+    assert used, "no libraries found"
+    reply = query(used)
     bad, seen = False, set()
     for (name, version), result in zip(used, reply):
         assert not result.get("next_page_token"), f"incomplete reply for {name}"
@@ -63,14 +95,10 @@ def main():
             if names & seen or problem.get("withdrawn"):
                 continue
             seen |= names
-            note = any((a.get("database_specific") or {}).get("informational") for a in problem["affected"])
-            why = next((ACCEPTED[n] for n in names if n in ACCEPTED), None)
-            kind = "notice" if note or why else "error"
-            bad |= kind == "error"
-            print(f"::{kind}::{name} {version}: {problem.get('summary', '')} "
-                  f"({problem['id']}, fixed in: {fixes(problem, name)}){f' Accepted: {why}' if why else ''}")
+            bad |= report(problem, name, version, names)
     print(f"Checked {len(used)} libraries.")
     return bad
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

@@ -23,14 +23,15 @@ pub(super) fn review_block(
 impl Client {
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let mut chosen = None;
-        let mut row = |ui: &mut egui::Ui, command: Command, name: &str, on: bool| {
-            let keys = command.keys();
-            let keys = keys.map(|k| ui.ctx().format_shortcut(&k));
-            let can = self.can(command).is_ok();
-            if menu_row(ui, can, on, name, &keys.unwrap_or_default()) {
-                chosen = Some(command);
-            }
-        };
+        let mut row =
+            |ui: &mut egui::Ui, command: Command, name: &str, on: bool| {
+                let keys = command.keys();
+                let keys = keys.map(|k| ui.ctx().format_shortcut(&k));
+                let can = self.can(command).is_ok();
+                if menu_row(ui, can, on, name, &keys.unwrap_or_default()) {
+                    chosen = Some(command);
+                }
+            };
         egui::MenuBar::new().ui(ui, |ui| {
             let p = colors(ui);
             ui.spacing_mut().item_spacing.x = 0.;
@@ -58,7 +59,12 @@ impl Client {
             });
             menu(ui, "View", |ui| {
                 row(ui, Command::Back, "Back", false);
-                row(ui, Command::Downloads, "Downloads", self.page == Page::List);
+                row(
+                    ui,
+                    Command::Downloads,
+                    "Downloads",
+                    self.page == Page::List,
+                );
                 row(ui, Command::Add, "Add torrent", self.page == Page::Add);
                 menu_line(ui);
                 for (theme, name) in [
@@ -97,7 +103,9 @@ impl Client {
             let back = Command::Back;
             let can = self.can(back).is_ok();
             let keys = ui.ctx().format_shortcut(&back.keys().unwrap());
-            if icon_button(ui, can, Icon::Back, &format!("Back ({keys})")).clicked() {
+            if icon_button(ui, can, Icon::Back, &format!("Back ({keys})"))
+                .clicked()
+            {
                 self.run(back, ui.ctx());
             }
             let list = match self.items.len() {
@@ -146,7 +154,8 @@ impl Client {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| {
                 let keys = Command::Filter.keys().unwrap();
-                let hint = format!("Filter  ({})", ui.ctx().format_shortcut(&keys));
+                let hint =
+                    format!("Filter  ({})", ui.ctx().format_shortcut(&keys));
                 let edit = egui::TextEdit::singleline(&mut self.table.filter)
                     .hint_text(hint)
                     .desired_width(ui.available_width().min(170.) - 12.);
@@ -173,7 +182,8 @@ impl Client {
             let button = main_button(ui, why.is_none(), text);
             if button.on_disabled_hover_text(why.unwrap_or("")).clicked() {
                 if let Some(task) = &item.task {
-                    let _ = task.commands.send(Action::Begin(item.skipped.clone()));
+                    let _ =
+                        task.commands.send(Action::Begin(item.skipped.clone()));
                 }
                 self.page = Page::List;
                 self.next_link();
@@ -274,13 +284,17 @@ impl Client {
     /// Say why nothing downloads while the chosen network is off.
     fn no_network(&mut self, ui: &mut egui::Ui) {
         let text = match &*self.engine.network().borrow() {
-            Network::Missing(None) => "No VPN is connected, so nothing can download. \
-                 Bear Torrent only downloads through a VPN, to keep your IP address \
-                 private. Connect your VPN, and downloads start by themselves."
-                .into(),
+            Network::Missing(None) => {
+                "No VPN is connected, so nothing can download. Bear Torrent \
+                 only downloads through a VPN, to keep your IP address \
+                 private. Connect your VPN, and downloads start by \
+                 themselves."
+                    .into()
+            }
             Network::Missing(Some(name)) => format!(
-                "“{}” is not connected, so nothing can download. You chose to use only \
-                 this connection. Downloads start by themselves when it is back.",
+                "“{}” is not connected, so nothing can download. You chose to \
+                 use only this connection. Downloads start by themselves when \
+                 it is back.",
                 safety::clean(name)
             ),
             _ => return,
@@ -290,99 +304,11 @@ impl Client {
         }
     }
 
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let c = colors(ui);
-        let shown = match self.page {
-            Page::Item(id) => self.item(id).and_then(|i| i.progress().rates),
-            _ => None,
-        };
-        let (text, fact, color) = match &*self.engine.network().borrow() {
-            Network::Any => (
-                "Other people can see your IP address. Pieces may upload while downloading.".into(),
-                "Any network",
-                None,
-            ),
-            Network::Only(a) => (
-                format!("Connecting only through “{}”.", safety::clean(&a.name)),
-                if a.vpn { "✓ VPN on" } else { "One network" },
-                a.vpn.then_some(c.pass),
-            ),
-            Network::Missing(None) => (
-                "Waiting for a VPN. Nothing connects.".into(),
-                "⚠ VPN off",
-                None,
-            ),
-            Network::Missing(Some(name)) => (
-                format!("Waiting for “{}”. Nothing connects.", safety::clean(name)),
-                "⚠ Not connected",
-                None,
-            ),
-        };
-        let off = matches!(&*self.engine.network().borrow(), Network::Missing(_));
-        let text = shown.map_or(text, |r| r.to_string());
-        let first = |phase| {
-            let mut found = self.items.iter().filter(|i| i.progress().phase() == phase);
-            let first = found.next()?.id;
-            Some((first, 1 + found.count()))
-        };
-        let (failed, review) = (first(Phase::Failed), first(Phase::Review));
-        let mut chosen = None;
-        egui::Panel::bottom("status")
-            .exact_size(STATUS_BAR)
-            .frame(bar(c.chrome))
-            .show(ui, |ui| {
-                let right = egui::Layout::right_to_left(egui::Align::Center);
-                ui.with_layout(right, |ui| {
-                    let settings = Command::Settings(settings::Page::Network);
-                    let network = if off {
-                        alarm(ui, fact, c.warn)
-                    } else {
-                        let text = RichText::new(fact).color(color.unwrap_or(c.text));
-                        crate::controls::fact(ui, text)
-                    };
-                    if network
-                        .on_hover_text("What downloads may connect through")
-                        .clicked()
-                    {
-                        chosen = Some(settings);
-                    }
-                    for (found, text, fill) in [
-                        (failed, "✕ failed", c.fail),
-                        (review, "⚠ to review", c.warn),
-                    ] {
-                        let Some((id, n)) = found else { continue };
-                        // Its own page says it already.
-                        if self.page == Page::Item(id) {
-                            continue;
-                        }
-                        let (sign, word) = text.split_once(' ').unwrap();
-                        let text = format!("{sign} {n} {word}");
-                        if alarm(ui, &text, fill).on_hover_text("Show it").clicked() {
-                            self.table.select(id);
-                            self.page = Page::Item(id);
-                        }
-                    }
-                    let zoom = ui.ctx().zoom_factor();
-                    if zoom != 1. {
-                        let text = format!("{:.0} %", zoom * 100.);
-                        let zoom = crate::controls::fact(ui, text.into());
-                        if zoom.on_hover_text("Back to 100 %").clicked() {
-                            chosen = Some(Command::Normal);
-                        }
-                    }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(text).truncate());
-                    });
-                });
-            });
-        if let Some(command) = chosen {
-            self.run(command, ui.ctx());
-        }
-    }
-
     fn list_page(&mut self, ui: &mut egui::Ui) {
         // The keyboard starts in the table.
-        if ui.memory(|m| m.focused()).is_none() && matches!(self.dialog, Dialog::None) {
+        if ui.memory(|m| m.focused()).is_none()
+            && matches!(self.dialog, Dialog::None)
+        {
             ui.memory_mut(|m| m.request_focus(table_id()));
         }
         if let Some(ask) = self.table.show(ui, &self.items, table_id()) {
@@ -413,27 +339,30 @@ impl Client {
         let id = egui::Id::unique("source");
         let mut submit = false;
         // The labels in one column, and the buttons at the end of their rows.
-        let row =
-            |ui: &mut egui::Ui, label: &str, text: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
-                let size = egui::vec2(ui.available_width(), FIELD);
-                let left = egui::Layout::left_to_right(egui::Align::Center);
-                ui.allocate_ui_with_layout(size, left, |ui| {
-                    let words = egui::vec2(60., FIELD);
-                    ui.allocate_ui_with_layout(words, left, |ui| {
-                        ui.set_width(60.);
-                        ui.label(label);
-                    });
-                    let right = egui::Layout::right_to_left(egui::Align::Center);
-                    ui.with_layout(right, |ui| {
-                        let button = egui::Button::new(text).min_size(egui::vec2(76., FIELD));
-                        let clicked = ui.add(button).clicked();
-                        ui.with_layout(left, add);
-                        clicked
-                    })
-                    .inner
+        let row = |ui: &mut egui::Ui,
+                   label: &str,
+                   text: &str,
+                   add: &mut dyn FnMut(&mut egui::Ui)| {
+            let size = egui::vec2(ui.available_width(), FIELD);
+            let left = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(size, left, |ui| {
+                let words = egui::vec2(60., FIELD);
+                ui.allocate_ui_with_layout(words, left, |ui| {
+                    ui.set_width(60.);
+                    ui.label(label);
+                });
+                let right = egui::Layout::right_to_left(egui::Align::Center);
+                ui.with_layout(right, |ui| {
+                    let button = egui::Button::new(text)
+                        .min_size(egui::vec2(76., FIELD));
+                    let clicked = ui.add(button).clicked();
+                    ui.with_layout(left, add);
+                    clicked
                 })
                 .inner
-            };
+            })
+            .inner
+        };
         let browse = row(ui, "Torrent", "Browse…", &mut |ui| {
             let edit = egui::TextEdit::singleline(&mut self.source)
                 .font(egui::TextStyle::Monospace)
@@ -443,14 +372,17 @@ impl Client {
             if std::mem::take(&mut self.focus_source) {
                 edit.request_focus();
             }
-            submit = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            submit =
+                edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         });
         if browse {
             self.pick(ui.ctx(), Pick::Torrent);
         }
         ui.horizontal(|ui| {
             ui.add_space(60. + GAP);
-            let hint = "Paste a magnet link, choose a .torrent file, or drop files on this window.";
+            let hint =
+                "Paste a magnet link, choose a .torrent file, or drop files \
+                 on this window.";
             ui.add(egui::Label::new(egui::RichText::new(hint).weak()).wrap());
         });
         if row(ui, "Save to", "Change…", &mut |ui| {

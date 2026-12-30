@@ -39,7 +39,8 @@ mod cocoa {
     type Open = Box<dyn Fn(Vec<String>) + Send + Sync>;
     static OPEN: OnceLock<Open> = OnceLock::new();
 
-    type OpenUrls = extern "C-unwind" fn(&AnyObject, Sel, &NSApplication, &NSArray<NSURL>);
+    type OpenUrls =
+        extern "C-unwind" fn(&AnyObject, Sel, &NSApplication, &NSArray<NSURL>);
 
     extern "C-unwind" fn open_urls(
         _: &AnyObject,
@@ -48,15 +49,20 @@ mod cocoa {
         urls: &NSArray<NSURL>,
     ) {
         if let Some(open) = OPEN.get() {
-            let links = (0..urls.count()).filter_map(|i| urls.objectAtIndex(i).absoluteString());
+            let links = (0..urls.count())
+                .filter_map(|i| urls.objectAtIndex(i).absoluteString());
             open(links.map(|link| link.to_string()).collect());
         }
     }
 
-    /// Call after making the event loop, before launch URLs arrive. Add just the
-    /// optional selector to winit's existing class. Never replace a method it owns.
-    pub fn on_open(open: impl Fn(Vec<String>) + Send + Sync + 'static) -> Result<(), &'static str> {
-        let main = MainThreadMarker::new().ok_or("The app must start on the main thread")?;
+    /// Call after making the event loop, before launch URLs arrive. Add just
+    /// the optional selector to winit's existing class. Never replace a method
+    /// it owns.
+    pub fn on_open(
+        open: impl Fn(Vec<String>) + Send + Sync + 'static,
+    ) -> Result<(), &'static str> {
+        let main = MainThreadMarker::new()
+            .ok_or("The app must start on the main thread")?;
         let app = NSApplication::sharedApplication(main);
         let delegate = app.delegate().ok_or("No application delegate")?;
         let object: &AnyObject = (*delegate).as_ref();

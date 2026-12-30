@@ -1,4 +1,5 @@
-//! Desktop jobs. All paths and native dialog results are resolved outside a frame.
+//! Desktop jobs. All paths and native dialog results are resolved outside a
+//! frame.
 
 use super::*;
 use crate::{diagnostics, list::Restored};
@@ -32,13 +33,18 @@ impl Startup {
 }
 
 impl Client {
-    pub fn begin_loading(&mut self, data: Option<PathBuf>, ctx: &egui::Context) {
+    pub fn begin_loading(
+        &mut self,
+        data: Option<PathBuf>,
+        ctx: &egui::Context,
+    ) {
         if let Some(directory) = data.as_ref() {
             diagnostics::start(directory.clone());
         }
         self.data_directory = data.clone();
         let previous = self.folder.clone();
-        self.startup = Some(Pending::start(ctx, move || Startup::load(previous, data)));
+        self.startup =
+            Some(Pending::start(ctx, move || Startup::load(previous, data)));
     }
 
     fn loaded(&mut self, startup: Startup, ctx: &egui::Context) {
@@ -59,8 +65,12 @@ impl Client {
                         safety::clean(&format!("{error:#}"))
                     ));
                 }
-                // A link from launch or another window takes precedence over the list.
-                if !self.items.is_empty() && self.source.is_empty() && self.page == Page::Add {
+                // A link from launch or another window takes precedence over
+                // the list.
+                if !self.items.is_empty()
+                    && self.source.is_empty()
+                    && self.page == Page::Add
+                {
                     self.page = Page::List;
                 }
                 self.go_on(ctx);
@@ -68,11 +78,13 @@ impl Client {
             Err(error) => {
                 diagnostics::error("open download list", &error);
                 self.restore_warning = Some(format!(
-                    "Could not open the download list. Changes will not be saved. {}",
+                    "Could not open the download list. Changes will not be \
+                     saved. {}",
                     safety::clean(&format!("{error:#}"))
                 ));
             }
-            Ok(None) => {} // list_warning explains that this session has no store.
+            // list_warning explains that this session has no store.
+            Ok(None) => {}
         }
     }
 
@@ -80,19 +92,22 @@ impl Client {
         if self.picker.is_some() {
             return;
         }
-        // Let rfd start the platform dialog on the event thread (required on macOS).
+        // Let rfd start the platform dialog on the event thread (required on
+        // macOS).
         let dialog = rfd::AsyncFileDialog::new();
         let pending = match kind {
             Pick::Torrent => {
-                let file = dialog.add_filter("Torrent", &["torrent"]).pick_file();
-                Pending::from_future(ctx, async move { file.await.map(|f| f.path().to_owned()) })
+                let file =
+                    dialog.add_filter("Torrent", &["torrent"]).pick_file();
+                Pending::from_future(ctx, async move {
+                    file.await.map(|f| f.path().to_owned())
+                })
             }
             Pick::Folder => {
                 let folder = dialog.pick_folder();
-                Pending::from_future(
-                    ctx,
-                    async move { folder.await.map(|f| f.path().to_owned()) },
-                )
+                Pending::from_future(ctx, async move {
+                    folder.await.map(|f| f.path().to_owned())
+                })
             }
         };
         self.picker = Some((kind, pending));
@@ -107,7 +122,9 @@ impl Client {
     }
 
     pub(super) fn poll_desktop(&mut self, ctx: &egui::Context) {
-        if let Some(result) = self.startup.as_ref().and_then(|job| job.poll(ctx)) {
+        if let Some(result) =
+            self.startup.as_ref().and_then(|job| job.poll(ctx))
+        {
             self.startup = None;
             match result {
                 Ok(startup) => self.loaded(startup, ctx),
@@ -121,7 +138,9 @@ impl Client {
             if let Some(result) = job.poll(ctx) {
                 match result {
                     Ok(Some(path)) => match kind {
-                        Pick::Torrent => self.source = path.display().to_string(),
+                        Pick::Torrent => {
+                            self.source = path.display().to_string()
+                        }
                         Pick::Folder => self.folder = path,
                     },
                     Ok(None) => {}
@@ -130,7 +149,9 @@ impl Client {
                 self.picker = None;
             }
         }
-        if let Some(result) = self.opening.as_ref().and_then(|job| job.poll(ctx)) {
+        if let Some(result) =
+            self.opening.as_ref().and_then(|job| job.poll(ctx))
+        {
             self.opening = None;
             if result != Ok(true) {
                 self.notice = "Could not open the folder.".into();
@@ -156,7 +177,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn partial_startup_keeps_launch_and_handoff_links_and_reports_skipped_rows() {
+    async fn partial_startup_keeps_links_and_reports_skipped_rows() {
         let ctx = egui::Context::default();
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("transfers");
@@ -186,10 +207,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn picker_cancel_keeps_input_and_new_selection_changes_only_its_field() {
+    async fn picker_cancel_keeps_input_and_new_selection_changes_only_its_field(
+    ) {
         let ctx = egui::Context::default();
         let mut c = client(None, &["first.torrent"]);
-        c.picker = Some((Pick::Torrent, Pending::from_future(&ctx, async { None })));
+        c.picker =
+            Some((Pick::Torrent, Pending::from_future(&ctx, async { None })));
         settle(&mut c, &ctx).await;
         assert_eq!(c.source, "first.torrent");
         c.picker = Some((

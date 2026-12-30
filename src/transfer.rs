@@ -56,17 +56,27 @@ pub enum News {
 }
 
 /// Report once, when a download that had started is complete or has failed.
-async fn report(mut progress: watch::Receiver<Progress>, tell: impl FnOnce(News)) {
-    let news = match progress.wait_for(|p| p.finished || p.phase().ended()).await {
-        Ok(p) if p.finished => News::Finished(p.title.clone()),
-        Ok(p) if p.phase() == Phase::Failed && p.started => News::Failed(p.title.clone()),
-        _ => return,
-    };
+async fn report(
+    mut progress: watch::Receiver<Progress>,
+    tell: impl FnOnce(News),
+) {
+    let news =
+        match progress.wait_for(|p| p.finished || p.phase().ended()).await {
+            Ok(p) if p.finished => News::Finished(p.title.clone()),
+            Ok(p) if p.phase() == Phase::Failed && p.started => {
+                News::Failed(p.title.clone())
+            }
+            _ => return,
+        };
     tell(news);
 }
 
 #[cfg(test)]
-pub fn start(engine: &Engine, job: Job, tell: impl FnOnce(News) + Send + 'static) -> Transfer {
+pub fn start(
+    engine: &Engine,
+    job: Job,
+    tell: impl FnOnce(News) + Send + 'static,
+) -> Transfer {
     start_cached(engine, job, None, tell)
 }
 
@@ -90,8 +100,9 @@ pub fn start_cached(
     let engine = engine.clone();
     tokio::spawn(async move {
         let updates = tx.clone();
-        let work =
-            tokio::spawn(async move { run_cached(&engine, job, cached, rx, &updates).await });
+        let work = tokio::spawn(async move {
+            run_cached(&engine, job, cached, rx, &updates).await
+        });
         // Retain the JoinError so a worker failure has a distinct diagnosis.
         finish(&tx, work.await.unwrap_or_else(|e| Err(e.into())));
     });
@@ -130,7 +141,9 @@ impl Activity {
             Phase::Paused => Self::Paused,
             Phase::Complete => Self::Complete,
             Phase::Stopped => Self::Stopped,
-            Phase::Failed => Self::Failed(Failure::Other("Test failure".into())),
+            Phase::Failed => {
+                Self::Failed(Failure::Other("Test failure".into()))
+            }
         }
     }
 }
@@ -143,7 +156,10 @@ impl Transfer {
             commands: mpsc::unbounded_channel().0,
             progress: watch::channel(Progress {
                 activity: Activity::sample(phase, finished),
-                started: matches!(phase, Phase::Active | Phase::Paused | Phase::Complete),
+                started: matches!(
+                    phase,
+                    Phase::Active | Phase::Paused | Phase::Complete
+                ),
                 finished,
                 title: "Fake".into(),
                 torrent: Some(Arc::new(Torrent {

@@ -4,7 +4,8 @@
 #[path = "../src/macos.rs"]
 mod macos;
 
-const MAGNET: &str = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+const MAGNET: &str =
+    "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
 const FILE: &str = "file:///tmp/Bear%20Torrent.torrent";
 
 fn main() {
@@ -31,7 +32,10 @@ fn exercise(open: impl Fn(Vec<String>), ctx: &eframe::egui::Context) {
 }
 
 #[cfg(target_os = "macos")]
-fn exercise(open: impl Fn(Vec<String>) + Send + Sync + 'static, ctx: &eframe::egui::Context) {
+fn exercise(
+    open: impl Fn(Vec<String>) + Send + Sync + 'static,
+    ctx: &eframe::egui::Context,
+) {
     use objc2::{msg_send, MainThreadMarker};
     use objc2_app_kit::NSApplication;
     use objc2_foundation::{NSArray, NSString, NSURL};
@@ -43,13 +47,15 @@ fn exercise(open: impl Fn(Vec<String>) + Send + Sync + 'static, ctx: &eframe::eg
     };
 
     fn deliver(link: &str) {
-        let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+        let app =
+            NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
         let delegate = app.delegate().unwrap();
         let url = NSURL::URLWithString(&NSString::from_str(link)).unwrap();
         let urls = NSArray::from_retained_slice(&[url]);
         // SAFETY: on_open registered this selector on the application delegate.
         unsafe {
-            let _: () = msg_send![&*delegate, application: &*app, openURLs: &*urls];
+            let _: () =
+                msg_send![&*delegate, application: &*app, openURLs: &*urls];
         }
     }
 
@@ -59,7 +65,13 @@ fn exercise(open: impl Fn(Vec<String>) + Send + Sync + 'static, ctx: &eframe::eg
             deliver(FILE);
         }
 
-        fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+        fn window_event(
+            &mut self,
+            _: &ActiveEventLoop,
+            _: WindowId,
+            _: WindowEvent,
+        ) {
+        }
 
         fn about_to_wait(&mut self, events: &ActiveEventLoop) {
             // This observer looks up winit's original delegate on the app.
@@ -68,7 +80,8 @@ fn exercise(open: impl Fn(Vec<String>) + Send + Sync + 'static, ctx: &eframe::eg
     }
 
     let events = EventLoop::new().unwrap();
-    let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+    let app =
+        NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
     let original = app.delegate().unwrap();
     macos::on_open(open).unwrap();
     assert!(std::ptr::eq(&*original, &*app.delegate().unwrap()));

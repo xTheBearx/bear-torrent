@@ -1,8 +1,8 @@
 //! The look: every color and size of the window, in a dark and a light theme.
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, RichText,
-    Shadow, Stroke, TextStyle, Theme, Ui,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
+    Margin, RichText, Shadow, Stroke, TextStyle, Theme, Ui,
 };
 use std::{collections::BTreeMap, sync::Arc};
 

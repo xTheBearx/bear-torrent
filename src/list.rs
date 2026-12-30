@@ -136,12 +136,18 @@ struct Files(PathBuf);
 impl Files {
     fn apply(&self, hash: &str, change: &Change) -> Result<()> {
         match change {
-            Change::Save(saved, torrent) => self.save(hash, saved, &torrent.bytes),
+            Change::Save(saved, torrent) => {
+                self.save(hash, saved, &torrent.bytes)
+            }
             Change::Remove => self.remove(hash),
         }
     }
 
-    fn write_list(&self, incoming: mpsc::Receiver<Request>, warning: Arc<Mutex<Option<String>>>) {
+    fn write_list(
+        &self,
+        incoming: mpsc::Receiver<Request>,
+        warning: Arc<Mutex<Option<String>>>,
+    ) {
         const RETRY: Duration = Duration::from_secs(2);
         let mut pending = HashMap::<String, Change>::new();
         let mut retry_at = Instant::now() + RETRY;
@@ -151,13 +157,16 @@ impl Files {
                     .recv()
                     .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
             } else {
-                incoming.recv_timeout(retry_at.saturating_duration_since(Instant::now()))
+                incoming.recv_timeout(
+                    retry_at.saturating_duration_since(Instant::now()),
+                )
             };
             let mut flushed = None;
             let mut error = None;
             match request {
                 Ok(Request::Change(hash, change)) => {
-                    // Never retry a failed save after a newer remove (or vice versa).
+                    // Never retry a failed save after a newer remove (or vice
+                    // versa).
                     pending.remove(&hash);
                     if let Err(e) = self.apply(&hash, &change) {
                         if pending.is_empty() {
@@ -171,7 +180,9 @@ impl Files {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            if flushed.is_some() || (!pending.is_empty() && Instant::now() >= retry_at) {
+            if flushed.is_some()
+                || (!pending.is_empty() && Instant::now() >= retry_at)
+            {
                 pending.retain(|hash, change| match self.apply(hash, change) {
                     Ok(()) => false,
                     Err(e) => {
@@ -230,7 +241,9 @@ impl Files {
         for path in [self.details(hash), self.torrent(hash)] {
             match fs::remove_file(path) {
                 // A missing directory can indicate a disconnected drive.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound && self.0.is_dir() => (),
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::NotFound
+                        && self.0.is_dir() => {}
                 result => result?,
             }
         }
@@ -249,7 +262,8 @@ impl Files {
             .context("Cannot read the saved torrent")?;
         ensure!(meta.is_file(), "The saved torrent is not a file.");
         let bytes = fs::read(path).context("Cannot read the saved record")?;
-        let saved: Saved = serde_json::from_slice(&bytes).context("Invalid saved record")?;
+        let saved: Saved =
+            serde_json::from_slice(&bytes).context("Invalid saved record")?;
         ensure!(saved.folder.is_absolute(), "Invalid download folder.");
         Ok((hash.into(), saved))
     }
@@ -257,7 +271,9 @@ impl Files {
     fn load(&self) -> Result<Restored> {
         let mut report = Restored::default();
         let mut all = Vec::new();
-        for entry in fs::read_dir(&self.0).context("Cannot open the download list")? {
+        for entry in
+            fs::read_dir(&self.0).context("Cannot open the download list")?
+        {
             let path = match entry {
                 Ok(entry) => entry.path(),
                 Err(error) => {
@@ -326,7 +342,11 @@ impl Item {
         }
     }
 
-    pub fn start(&mut self, engine: &Engine, tell: impl FnOnce(News) + Send + 'static) {
+    pub fn start(
+        &mut self,
+        engine: &Engine,
+        tell: impl FnOnce(News) + Send + 'static,
+    ) {
         self.observe();
         self.job.accepted = self.begun.then(|| self.skipped.clone());
         self.task = Some(transfer::start_cached(
@@ -377,7 +397,10 @@ impl Item {
             if let Some(torrent) = &p.torrent {
                 self.hash.get_or_insert_with(|| torrent.hash.clone());
                 self.begun |= p.started
-                    || matches!(p.phase(), Phase::Active | Phase::Paused | Phase::Complete);
+                    || matches!(
+                        p.phase(),
+                        Phase::Active | Phase::Paused | Phase::Complete
+                    );
                 if self.begun && self.accepted_torrent.is_none() {
                     self.accepted_torrent = Some(torrent.clone());
                 }
@@ -391,7 +414,8 @@ impl Item {
         if !self.observe() {
             return Ok(());
         }
-        let (Some(task), Some(torrent)) = (&self.task, &self.accepted_torrent) else {
+        let (Some(task), Some(torrent)) = (&self.task, &self.accepted_torrent)
+        else {
             return Ok(());
         };
         let p = task.progress.borrow();
@@ -422,7 +446,10 @@ impl Item {
         saved.bytes = exact;
         drop(p);
         if let Some(store) = store {
-            store.change(&torrent.hash, Change::Save(saved.clone(), torrent.clone()))?;
+            store.change(
+                &torrent.hash,
+                Change::Save(saved.clone(), torrent.clone()),
+            )?;
         }
         self.saved = Some(saved);
         Ok(())
@@ -430,7 +457,8 @@ impl Item {
 
     /// Forget it. The downloaded files stay.
     pub fn remove(self, store: Option<&Store>) -> Result<()> {
-        if let (Some(store), Some(hash), true) = (store, &self.hash, self.begun) {
+        if let (Some(store), Some(hash), true) = (store, &self.hash, self.begun)
+        {
             store.change(hash, Change::Remove)?;
         }
         Ok(())
@@ -562,7 +590,8 @@ mod tests {
         assert_eq!(restored.skipped, 2);
         assert!(restored.first_error.is_some());
         let mut items = restored.items;
-        let ids: Vec<_> = items.iter().map(|i| (i.id, i.should_go_on())).collect();
+        let ids: Vec<_> =
+            items.iter().map(|i| (i.id, i.should_go_on())).collect();
         assert_eq!(ids, [(1, false), (2, false), (3, true)]);
         assert_eq!(items[0].progress().phase(), Phase::Stopped);
         assert_eq!(items[1].progress().phase(), Phase::Complete);
