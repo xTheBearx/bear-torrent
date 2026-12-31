@@ -358,7 +358,8 @@ impl Client {
         }
         // Ctrl and the wheel.
         let zoom = ctx.input(|i| i.zoom_delta());
-        if zoom != 1. {
+        let help = self.page == Page::Help;
+        if zoom != 1. && !(help && self.help.zoom(ctx, zoom)) {
             ctx.set_zoom_factor((ctx.zoom_factor() * zoom).clamp(0.5, 3.));
         }
     }

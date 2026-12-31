@@ -70,3 +70,31 @@ async fn the_view_shows_in_a_wide_and_a_narrow_window() {
             .drop_without_applying_deltas();
     }
 }
+
+/// Ctrl and the wheel over the text leave the rest of the window as it is.
+#[tokio::test]
+async fn zooming_over_the_text_enlarges_only_the_text() {
+    let mut client = crate::window::tests::client(None, &[]);
+    client.page = Page::Help;
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let over = egui::pos2(600., 200.);
+    let size = egui::vec2(860., 400.);
+    for events in [
+        vec![egui::Event::PointerMoved(over)],
+        vec![egui::Event::Zoom(1.5)],
+    ] {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                Default::default(),
+                size,
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| client.window(ui))
+            .drop_without_applying_deltas();
+    }
+    assert_eq!(ctx.zoom_factor(), 1.);
+    assert!(client.help.zoom(&ctx, 1.));
+}
