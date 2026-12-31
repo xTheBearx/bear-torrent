@@ -153,7 +153,7 @@ Follow the [patch maintenance guide](docs/VENDOR.md) for the seven crates in [ve
 
 ## Publish a release
 
-1. Set the new `major.minor.patch` version in [Cargo.toml](Cargo.toml) and run `cargo check` to update [Cargo.lock](Cargo.lock).
+1. Set the new `major.minor.patch` version in [Cargo.toml](Cargo.toml) and run `cargo check` to update [Cargo.lock](Cargo.lock). The status bar, the About dialog, the packages and the tag all take the version from there.
 2. Update [the release notes](integration/release-notes.md). Keep the `@VERSION@` and `@DOWNLOAD@` placeholders. Merge the manifest, lockfile and notes into `main`.
 3. On GitHub, open **Actions → Release → Run workflow**, select `main` and start the run.
 

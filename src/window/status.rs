@@ -194,4 +194,37 @@ mod tests {
         assert_eq!(vpn.label, "✓ VPN on");
         assert_eq!(NetworkStatus::new(&Network::Any).signal, Signal::Ordinary);
     }
+
+    fn words(shape: &egui::Shape, all: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(text) => all.push(text.galley.text().into()),
+            egui::Shape::Vec(shapes) => {
+                shapes.iter().for_each(|shape| words(shape, all))
+            }
+            _ => {}
+        }
+    }
+
+    /// A release takes its name and its files from the same line.
+    #[tokio::test]
+    async fn the_version_shown_is_always_the_one_in_the_manifest() {
+        let manifest = include_str!("../../Cargo.toml");
+        let version = manifest
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("version = \"")?.strip_suffix('"')
+            })
+            .unwrap();
+        let mut client = crate::window::tests::client(None, &[]);
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output =
+            ctx.run_ui(Default::default(), |ui| client.status_bar(ui));
+        output.textures_delta.clear();
+        let mut shown = Vec::new();
+        for clipped in &output.shapes {
+            words(&clipped.shape, &mut shown);
+        }
+        assert!(shown.contains(&format!("v{version}")), "{shown:?}");
+    }
 }
