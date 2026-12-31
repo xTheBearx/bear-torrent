@@ -1,4 +1,4 @@
-# Bear Torrent
+# <img src="assets/bear-torrent.png" width="48" alt=""> Bear Torrent
 
 Bear Torrent is a free BitTorrent app for Windows, Linux and macOS. Open a magnet link or a `.torrent` file, choose which files to download and manage all your transfers in one window. No browser extension is needed.
 
