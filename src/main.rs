@@ -15,6 +15,7 @@ mod instance;
 mod list;
 #[cfg(target_os = "macos")]
 mod macos;
+mod motion;
 mod network;
 mod notify;
 mod safety;
@@ -116,6 +117,7 @@ impl Startup {
             macos::ready(&cc.egui_ctx);
             let saved = Saved::load(cc.storage);
             theme::install(&cc.egui_ctx);
+            motion::look();
             // Without the lock another window may be using the list.
             let data = data.filter(|_| owner.is_some());
             let engine = Engine::new(saved.limits, saved.choice.clone(), false);

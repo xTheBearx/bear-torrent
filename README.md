@@ -97,7 +97,7 @@ In Bear Torrent, open **Settings → Default torrent app…** and click **Make t
 - **Continue later.** Bear Torrent saves the list. When you reopen the app, it checks your files and resumes active downloads. You can retry a transfer even if the original `.torrent` file has moved.
 - **Remove a transfer.** Choose **Remove from list** to keep the files on disk and clear the entry.
 - **Get notifications.** If another window is active when a download finishes or fails, Bear Torrent sends a desktop notification. On Windows, use the installer for notifications. A portable copy may only flash the taskbar button.
-- **Change the appearance.** Choose a theme under **View** or **Settings → Settings… → Look**.
+- **Change the appearance.** Choose a theme under **View** or **Settings → Settings… → Look**. The sliding highlight stays still when your system is set to reduce motion.
 
 **Why is the download larger than my selection?** Torrents split data into pieces. When a piece spans two files, Bear Torrent may temporarily store some data from a file you skipped. It leaves the skipped file itself untouched.
 

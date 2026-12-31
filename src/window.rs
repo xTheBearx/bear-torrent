@@ -194,6 +194,15 @@ fn filter_id() -> egui::Id {
     egui::Id::unique("filter downloads")
 }
 
+impl Client {
+    /// Settings of the system may have changed while the user was away.
+    fn see_focus(&self, focused: bool) {
+        if !self.focused.swap(focused, Ordering::Relaxed) && focused {
+            crate::motion::look();
+        }
+    }
+}
+
 impl eframe::App for Client {
     /// Runs even while the window is minimized.
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -201,7 +210,7 @@ impl eframe::App for Client {
             let window = i.viewport();
             (window.close_requested(), window.focused != Some(false))
         });
-        self.focused.store(focused, Ordering::Relaxed);
+        self.see_focus(focused);
         let show = || {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

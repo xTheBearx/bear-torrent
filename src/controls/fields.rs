@@ -117,16 +117,21 @@ fn picked(ui: &Ui, group: &Response, parts: &[Rect], mut at: usize) -> usize {
     at
 }
 
+/// Only a fresh choice slides, and not when the system asks for less motion.
+fn slide_time(since: Option<f64>, less: bool) -> f32 {
+    match since {
+        Some(since) if since < 0.5 && !less => SLIDE,
+        _ => 0.,
+    }
+}
+
 fn paint_track(ui: &Ui, group: &Response, part: Rect) {
     let id = group.id;
     let p = colors(ui);
     let rect = group.rect;
     let now = ui.input(|i| i.time);
     let chosen = ui.data(|d| d.get_temp::<f64>(id));
-    let time = match chosen {
-        Some(t) if now - t < 0.5 => SLIDE,
-        _ => 0.,
-    };
+    let time = slide_time(chosen.map(|t| now - t), crate::motion::less());
     let slide =
         |name, to| ui.ctx().animate_value_with_time(id.with(name), to, time);
     let (x0, x1) = (slide("left", part.left()), slide("right", part.right()));
@@ -297,5 +302,19 @@ pub fn drop_down<T: Clone + PartialEq>(
         if let Some(to) = choose(ui, value, all, name) {
             *value = all[to].clone();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pill_slides_only_after_a_choice_and_if_motion_is_wanted() {
+        assert_eq!(slide_time(Some(0.1), false), SLIDE);
+        for (since, less) in [(Some(0.1), true), (Some(1.), false)] {
+            assert_eq!(slide_time(since, less), 0.);
+        }
+        assert_eq!(slide_time(None, false), 0.);
     }
 }
