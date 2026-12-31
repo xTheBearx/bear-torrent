@@ -119,8 +119,7 @@ impl Settings {
 
     pub fn show(&mut self, ctx: &egui::Context) -> Result {
         let mut result = Result::default();
-        let open = dialog(ctx, "settings", 600., |ui| {
-            heading(ui, "Settings");
+        let dismissed = dialog(ctx, "Settings", 600., |ui| {
             let search = egui::Id::unique("search settings");
             self.columns(ui, search);
             let changed = self.values != self.before;
@@ -133,7 +132,7 @@ impl Settings {
             }
             result.close = ok || clicked == Some(1);
         });
-        result.close |= !open;
+        result.close |= dismissed.is_some();
         result
     }
 

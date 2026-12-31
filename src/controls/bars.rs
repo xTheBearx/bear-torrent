@@ -21,6 +21,7 @@ pub enum Icon {
     Downloads,
     Add,
     Back,
+    Forward,
 }
 
 fn draw(ui: &Ui, icon: Icon, rect: Rect, color: Color32) {
@@ -37,6 +38,10 @@ fn draw(ui: &Ui, icon: Icon, rect: Rect, color: Color32) {
         Icon::Back => {
             &[&[(14., 8.), (2.5, 8.)], &[(7., 3.5), (2.5, 8.), (7., 12.5)]]
         }
+        Icon::Forward => &[
+            &[(2., 8.), (13.5, 8.)],
+            &[(9., 3.5), (13.5, 8.), (9., 12.5)],
+        ],
     };
     for points in lines {
         let points: Vec<_> = points.iter().map(|(x, y)| at(*x, *y)).collect();

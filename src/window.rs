@@ -66,6 +66,8 @@ pub enum Page {
 pub struct Client {
     engine: Engine,
     pub page: Page,
+    /// The page that Back left.
+    forward: Option<Page>,
     pub items: Vec<Item>,
     table: Table,
     store: Option<Store>,
@@ -82,9 +84,8 @@ pub struct Client {
     incoming: mpsc::Receiver<Vec<String>>,
     folder: PathBuf,
     seed: bool,
-    /// Give the keyboard to the field for a link, or to the filter.
-    focus_source: bool,
-    focus_filter: bool,
+    /// Give the keyboard to a field.
+    wants: Wants,
     limits: Limits,
     /// What transfers may connect through.
     choice: Choice,
@@ -96,6 +97,22 @@ pub struct Client {
     focused: Arc<AtomicBool>,
     theme: ThemePreference,
     zoom: f32,
+}
+
+/// The field that is to get the keyboard.
+struct Wants {
+    link: bool,
+    filter: bool,
+}
+
+impl Wants {
+    /// As at the start: the field for a link.
+    fn link() -> Self {
+        Self {
+            link: true,
+            filter: false,
+        }
+    }
 }
 
 /// Closing the window interrupts downloads, so ask first.
@@ -124,6 +141,7 @@ impl Client {
         Self {
             engine,
             page: Page::Add,
+            forward: None,
             items: Vec::new(),
             data_directory: None,
             restore_warning: None,
@@ -137,8 +155,7 @@ impl Client {
             incoming,
             folder: PathBuf::new(),
             seed: false,
-            focus_source: true,
-            focus_filter: false,
+            wants: Wants::link(),
             table: Table::default(),
             dialog: Dialog::None,
             limits: Limits::default(),

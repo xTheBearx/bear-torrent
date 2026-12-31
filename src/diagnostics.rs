@@ -12,9 +12,11 @@ use std::{
 };
 
 static EVENTS: OnceLock<mpsc::SyncSender<String>> = OnceLock::new();
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 const MAX_BYTES: u64 = 256 * 1024;
 
 pub fn start(directory: PathBuf) {
+    let _ = FOLDER.set(directory.clone());
     let (sender, events) = mpsc::sync_channel::<String>(128);
     let worker = std::thread::Builder::new()
         .name("diagnostics".into())
@@ -46,18 +48,36 @@ fn error_category(error: &anyhow::Error) -> String {
 
 pub fn record(operation: &'static str, reason: impl Display) {
     if let Some(events) = EVENTS.get() {
-        let time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let reason: String = reason
-            .to_string()
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(160)
-            .collect();
-        let _ = events.try_send(format!("{time}  {operation}  {reason}"));
+        let _ = events.try_send(entry(operation, reason));
     }
+}
+
+fn entry(operation: &'static str, reason: impl Display) -> String {
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let reason: String = reason
+        .to_string()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(160)
+        .collect();
+    format!("{time}  {operation}  {reason}")
+}
+
+/// Writes down where the program failed, should it ever stop on its own. Only
+/// the place in the source: a message can name a file.
+pub fn watch_for_panics() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let place = info.location().map(ToString::to_string);
+        if let Some(folder) = FOLDER.get() {
+            let line = entry("stopped", place.unwrap_or_default());
+            let _ = append(folder, &line, MAX_BYTES);
+        }
+        usual(info);
+    }));
 }
 
 fn append(directory: &Path, line: &str, limit: u64) -> io::Result<()> {

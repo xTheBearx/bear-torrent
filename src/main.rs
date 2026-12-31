@@ -42,6 +42,7 @@ struct Startup {
 }
 
 fn main() -> eframe::Result {
+    diagnostics::watch_for_panics();
     let Some(startup) = Startup::claim() else {
         return Ok(());
     };

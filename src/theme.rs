@@ -43,7 +43,7 @@ const fn hex(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-const DARK: Palette = Palette {
+pub const DARK: Palette = Palette {
     window: hex(0x1f1f1f),
     panel: hex(0x252526),
     chrome: hex(0x2b2b2b),
@@ -72,7 +72,7 @@ const DARK: Palette = Palette {
     on_state: hex(0x1a1a1a),
 };
 
-const LIGHT: Palette = Palette {
+pub const LIGHT: Palette = Palette {
     window: hex(0xf0f0f0),
     panel: hex(0xffffff),
     chrome: hex(0xf5f5f5),
@@ -109,6 +109,7 @@ pub const FIGURE: f32 = 20.;
 pub const GAP: f32 = 6.;
 pub const GAP_GROUP: f32 = 12.;
 pub const DIALOG_MARGIN: i8 = 11;
+pub const DIALOG_TITLE: f32 = 32.;
 pub const LINE: f32 = 1.;
 /// Marks where the user is.
 pub const MARK_LINE: f32 = 2.;

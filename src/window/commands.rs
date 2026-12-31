@@ -16,6 +16,7 @@ pub(super) enum Command {
     Downloads,
     Add,
     Back,
+    Forward,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -86,6 +87,9 @@ impl Command {
             Self::Back => {
                 Some(KeyboardShortcut::new(Modifiers::ALT, Key::ArrowLeft))
             }
+            Self::Forward => {
+                Some(KeyboardShortcut::new(Modifiers::ALT, Key::ArrowRight))
+            }
             Self::Appearance(action) => action.keys(),
             Self::System(action) => action.keys(),
             _ => self.local_keys(),
@@ -146,6 +150,17 @@ impl Client {
         }
     }
 
+    /// The page that Back left, while it is still there.
+    fn ahead(&self) -> Option<Page> {
+        let there = |page: &Page| match page {
+            Page::Item(id) => self.items.iter().any(|item| item.id == *id),
+            _ => true,
+        };
+        self.forward
+            .filter(|_| self.page == Page::List)
+            .filter(there)
+    }
+
     /// Why a command cannot be used now.
     pub(super) fn can(&self, command: Command) -> Result<(), &'static str> {
         let list = self.page == Page::List;
@@ -162,6 +177,9 @@ impl Client {
                 Err("Show the downloads first.")
             }
             Command::Back if list => Err("This is the first page."),
+            Command::Forward if self.ahead().is_none() => {
+                Err("There is no page ahead.")
+            }
             _ => Ok(()),
         }
     }
@@ -173,15 +191,29 @@ impl Client {
         match command {
             Command::AddLink | Command::Add => {
                 self.page = Page::Add;
-                self.focus_source = true;
+                self.wants.link = true;
             }
             Command::Do(ask) => self.act_on_chosen(ask, ctx),
             Command::Run => self.act_on_chosen(self.offers().run.0, ctx),
             Command::SelectAll => self.table.select_all(&self.items),
-            Command::Filter => self.focus_filter = true,
-            Command::Downloads | Command::Back => self.page = Page::List,
+            Command::Filter => self.wants.filter = true,
+            Command::Downloads | Command::Back | Command::Forward => {
+                self.go(command)
+            }
             Command::Appearance(action) => self.adjust_view(action, ctx),
             Command::System(action) => self.system_action(action, ctx),
+        }
+    }
+
+    fn go(&mut self, command: Command) {
+        match command {
+            Command::Forward => self.page = self.ahead().unwrap_or(self.page),
+            _ => {
+                if command == Command::Back {
+                    self.forward = Some(self.page);
+                }
+                self.page = Page::List;
+            }
         }
     }
 
@@ -257,6 +289,7 @@ impl Client {
             Command::Downloads,
             Command::Add,
             Command::Back,
+            Command::Forward,
             Command::System(SystemAction::Settings(settings::Page::Network)),
             Command::System(SystemAction::Help),
         ];
@@ -289,7 +322,7 @@ impl Client {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             if focus == Some(filter_id()) && !self.table.filter.is_empty() {
                 self.table.filter.clear();
-                self.focus_filter = true;
+                self.wants.filter = true;
             } else if free {
                 self.page = Page::List;
             }

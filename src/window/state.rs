@@ -71,7 +71,7 @@ impl Client {
     pub(super) fn next_link(&mut self) {
         if let Some(link) = self.waiting.pop_front() {
             self.source = link;
-            self.focus_source = false;
+            self.wants.link = false;
             self.page = Page::Add;
         }
     }

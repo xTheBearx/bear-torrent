@@ -103,7 +103,7 @@ In Bear Torrent, open **Settings → Default torrent app…** and click **Make t
 - **The list cannot be saved.** Bear Torrent retries while it is open. If saving fails when you quit, choose **Keep open** to return to the app or **Retry** after fixing the problem. If saving takes a long time, you can also choose **Close without saving**. Recent changes such as a pause or removal may be lost.
 - **The app is waiting for a VPN.** Check your connection in network settings. If Bear Torrent cannot read the adapter list, it retries and keeps your network restriction in place.
 
-For troubleshooting, choose **Help → Open diagnostics folder**. When a problem is recorded, `diagnostics.log` contains timestamps, operations and error categories. It leaves out torrent names, file paths, magnet links and peer addresses. Bear Torrent keeps one previous log, `diagnostics.old.log`. Each log is limited to 256 KiB. The folder also contains personal settings and transfer records. Share only the relevant log lines if you need support.
+For troubleshooting, choose **Help → Open diagnostics folder**. When a problem is recorded, `diagnostics.log` contains timestamps, operations, error categories and, after a crash, the place in the program where it stopped. It leaves out torrent names, file paths, magnet links and peer addresses. Bear Torrent keeps one previous log, `diagnostics.old.log`. Each log is limited to 256 KiB. The folder also contains personal settings and transfer records. Share only the relevant log lines if you need support.
 
 ## Uninstall
 

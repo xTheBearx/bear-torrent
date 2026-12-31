@@ -239,8 +239,7 @@ impl Updates {
     fn draw(&self, ctx: &egui::Context) -> (Option<usize>, bool) {
         let (title, text, buttons) = self.stage.text();
         let mut clicked = None;
-        let open = dialog(ctx, "updates", 400., |ui| {
-            heading(ui, "Updates");
+        let dismissed = dialog(ctx, "Updates", 400., |ui| {
             ui.label(bold(&title, BODY));
             if !text.is_empty() {
                 ui.label(text);
@@ -256,8 +255,15 @@ impl Updates {
                 clicked = Some(0);
             }
         });
-        // A click beside the dialog must not end a download.
-        (clicked, open || matches!(self.stage, Stage::Working(_)))
+        // A click beside the dialog must not end a download, and nothing
+        // ends an installation.
+        let open = match &self.stage {
+            Stage::Working(work) => {
+                work.installing() || dismissed != Some(Dismiss::Asked)
+            }
+            _ => dismissed.is_none(),
+        };
+        (clicked, open)
     }
 
     pub(super) fn show(&mut self, ctx: &egui::Context) -> Wish {

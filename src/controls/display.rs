@@ -10,12 +10,6 @@ use eframe::egui::{
     WidgetInfo,
 };
 
-/// The title of a group: small spaced capitals.
-pub fn heading(ui: &mut Ui, text: &str) {
-    let text = RichText::new(text.to_uppercase()).size(SMALL);
-    ui.label(text.extra_letter_spacing(1.).color(colors(ui).muted));
-}
-
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tone {
     Warning,

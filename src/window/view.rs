@@ -60,7 +60,7 @@ impl Client {
                     .hint_text(hint)
                     .desired_width(ui.available_width().min(170.) - 12.);
                 let edit = field(ui, edit, filter_id());
-                if std::mem::take(&mut self.focus_filter) {
+                if std::mem::take(&mut self.wants.filter) {
                     edit.request_focus();
                 }
             });
@@ -190,6 +190,10 @@ impl Client {
         self.bars(ui);
         self.page_content(ui);
         if self.page != before {
+            // Going somewhere new leaves nothing ahead.
+            if self.page != Page::List {
+                self.forward = None;
+            }
             self.notice.clear();
         }
         let running = |i: &Item| !i.progress().phase().ended();
@@ -297,7 +301,7 @@ impl Client {
                 .hint_text("magnet:?xt=…")
                 .desired_width(f32::INFINITY);
             let edit = field(ui, edit, id);
-            if std::mem::take(&mut self.focus_source) {
+            if std::mem::take(&mut self.wants.link) {
                 edit.request_focus();
             }
             submit =

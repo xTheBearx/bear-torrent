@@ -58,7 +58,7 @@ Open the resulting `.dmg` and drag Bear Torrent to Applications. The packaging s
 | [Updates](src/update.rs) | The [fetcher](src/update/fetch.rs) follows the engine's network and accepts only HTTPS from GitHub. The [installer](src/update/install.rs) updates a copy the way it was installed. It finds files by their release names and `SHA256SUMS`, so keep both unchanged. The Windows setup takes `/S /UPDATE` to wait for the app to close and open it again. The [dialog](src/window/updates.rs) holds the stages. |
 | [Persistence](src/list.rs) | The [list writer](src/list/writer.rs) retries only the newest pending change for each torrent. [Shutdown](src/window/shutdown.rs) requests a final save and polls its acknowledgement before closing. A failed save can be retried. |
 
-The app distinguishes an unreadable list from an empty one and reports skipped entries while retaining their original error causes. The [diagnostic writer](src/diagnostics.rs) uses a bounded queue and rotates the log at 256 KiB. It may drop events if the queue fills or the disk is unavailable. Log only fixed operation names and error categories. Keep raw engine errors and any identifiers out of the logs.
+The app distinguishes an unreadable list from an empty one and reports skipped entries while retaining their original error causes. The [diagnostic writer](src/diagnostics.rs) uses a bounded queue and rotates the log at 256 KiB. It may drop events if the queue fills or the disk is unavailable. Log only fixed operation names, error categories and the source position of a panic. Keep raw engine errors and any identifiers out of the logs.
 
 ## Source quality
 
