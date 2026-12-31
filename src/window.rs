@@ -29,6 +29,7 @@ use std::{
 
 mod commands;
 mod dialogs;
+mod help;
 mod lifecycle;
 mod preferences;
 #[cfg(test)]
@@ -59,6 +60,7 @@ use view::review_block;
 pub enum Page {
     List,
     Add,
+    Help,
     /// One transfer: its review, then its details.
     Item(u64),
 }
@@ -90,13 +92,28 @@ pub struct Client {
     /// What transfers may connect through.
     choice: Choice,
     dialog: Dialog,
+    help: help::Help,
     /// Something to say once, at the top of the page.
     notice: String,
     closing: Closing,
     /// The user is looking at this window.
     focused: Arc<AtomicBool>,
+    look: Look,
+}
+
+/// The theme and the size of the window's contents.
+struct Look {
     theme: ThemePreference,
     zoom: f32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            theme: ThemePreference::Dark,
+            zoom: 1.,
+        }
+    }
 }
 
 /// The field that is to get the keyboard.
@@ -158,13 +175,13 @@ impl Client {
             wants: Wants::link(),
             table: Table::default(),
             dialog: Dialog::None,
+            help: Default::default(),
             limits: Limits::default(),
             choice: Choice::default(),
             notice: String::new(),
             closing: Closing::No,
             focused: Arc::new(AtomicBool::new(true)),
-            theme: ThemePreference::Dark,
-            zoom: 1.,
+            look: Look::default(),
         }
     }
 }
@@ -212,7 +229,7 @@ impl eframe::App for Client {
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.window(ui);
-        self.zoom = ui.ctx().zoom_factor();
+        self.look.zoom = ui.ctx().zoom_factor();
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

@@ -65,6 +65,10 @@ Bear Torrent looks for updates only when you ask. It contacts GitHub through the
 
 **Who can download from you?** Other people sharing the torrent can receive pieces from you during a download. To keep sharing after it finishes, select **Keep seeding after completion** before reviewing the torrent. This option is off by default.
 
+## Help
+
+Press **F1** or open the **Help** view for the things people do most, then a topic for each part of the app. You can also [read it here](docs/HELP.md).
+
 ## VPN only
 
 Click **VPN on** or **VPN off** at the bottom of the window to open network settings. You can also open **Settings → Settings… → Network**. Under **Connect through**, choose an option and click **OK**.

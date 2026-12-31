@@ -8,7 +8,6 @@ pub(super) enum Dialog {
     #[default]
     None,
     Settings(Box<Settings>),
-    Help,
     About,
     Updates(Box<Updates>),
 }
@@ -67,7 +66,6 @@ impl Client {
                 }
                 result.close
             }
-            Dialog::Help => help(ctx),
             Dialog::About => about(ctx),
             Dialog::Updates(updates) => {
                 let wish = updates.show(ctx);
@@ -84,37 +82,7 @@ impl Client {
     }
 }
 
-/// Both return true when they close.
-fn help(ctx: &egui::Context) -> bool {
-    let mut close = false;
-    let title = "How to use Bear Torrent";
-    let dismissed = dialog(ctx, title, 460., |ui| {
-        for (i, step) in [
-            "Connect your VPN. Without one nothing downloads, unless you \
-             allow it in Settings.",
-            "Click a magnet link in your browser, or add a link or a .torrent \
-             file here.",
-            "Look at the files, untick what you do not want, and choose Start \
-             download.",
-            "When it is done, choose Open folder.",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            ui.label(format!("{}.  {step}", i + 1));
-        }
-        ui.add_space(6.);
-        ui.weak(
-            "If a download finds no peers for a long time, nobody may be \
-             sharing it now. Every command is in the menus, with its keys.",
-        );
-        ui.add_space(6.);
-        close =
-            dialog_buttons(ui, &[("Close", true)]).is_some() || enter(ui, None);
-    });
-    close || dismissed.is_some()
-}
-
+/// Returns true when it closes.
 fn about(ctx: &egui::Context) -> bool {
     let mut close = false;
     let dismissed = dialog(ctx, "About Bear Torrent", 380., |ui| {

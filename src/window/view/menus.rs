@@ -71,6 +71,7 @@ impl Client {
         row(ui, Command::Forward, "Forward", false);
         row(ui, Command::Downloads, "Downloads", self.page == Page::List);
         row(ui, Command::Add, "Add torrent", self.page == Page::Add);
+        row(ui, Command::Help, "Help", self.page == Page::Help);
     }
 
     fn view_menu(&self, ui: &mut egui::Ui, row: &mut MenuRow<'_>) {
@@ -86,7 +87,7 @@ impl Client {
                     ui,
                     Command::Appearance(Appearance::Theme(theme)),
                     name,
-                    self.theme == theme,
+                    self.look.theme == theme,
                 );
             }
             menu_line(ui);
@@ -152,8 +153,13 @@ impl Client {
             if view(ui, Icon::Downloads, &list, here).clicked() {
                 self.page = Page::List;
             }
-            if view(ui, Icon::Add, "Add torrent", !here).clicked() && here {
+            let adding = self.page == Page::Add;
+            if view(ui, Icon::Add, "Add torrent", adding).clicked() && !adding {
                 self.run(Command::Add, ui.ctx());
+            }
+            let helping = self.page == Page::Help;
+            if view(ui, Icon::Help, "Help", helping).clicked() {
+                self.run(Command::Help, ui.ctx());
             }
         });
     }

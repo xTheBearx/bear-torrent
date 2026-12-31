@@ -51,6 +51,7 @@ Open the resulting `.dmg` and drag Bear Torrent to Applications. The packaging s
 | Area | Responsibility |
 |---|---|
 | [Window](src/window.rs) | The event loop owns the client. [State](src/window/state.rs) handles the queue and duplicate ownership. [Menus](src/window/view/menus.rs) and keyboard shortcuts share the same [commands](src/window/commands.rs). |
+| [Help](docs/HELP.md) | The **Help** view shows this file, built into the app. [The parser](src/help.rs) reads it and [the view](src/window/help.rs) draws it. A test holds **All keys** to the commands. |
 | [Desktop work](src/window/lifecycle.rs) | [Pending](src/background.rs) delivers list restoration, native picker results and adapter scans without waiting in a frame. The engine checks the connection choice again before publishing a scan result. |
 | [Transfers](src/transfer.rs) | [Preparation](src/transfer/preparation.rs) checks proposed files. The [worker](src/transfer/execution.rs) keeps the job, accepted selection and pause request across adapter changes. Each attempt owns its own engine handle. [Progress](src/transfer/progress.rs) derives phase and command availability from `Activity`. Use those types in tests. The window formats names and units. |
 | [Downloads](src/downloads.rs) | Selection and filtering share a visibility rule. Sorting uses numeric values before rounding. Table layout, details, action availability and presentation are separate. |

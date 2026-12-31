@@ -110,6 +110,11 @@ pub const GAP: f32 = 6.;
 pub const GAP_GROUP: f32 = 12.;
 pub const DIALOG_MARGIN: i8 = 11;
 pub const DIALOG_TITLE: f32 = 32.;
+/// The help's topics, its page at most, and the width below which the topics
+/// drop down.
+pub const HELP_SIDE: f32 = 260.;
+pub const HELP_PAGE: f32 = 760.;
+pub const HELP_NARROW: f32 = 640.;
 pub const LINE: f32 = 1.;
 /// Marks where the user is.
 pub const MARK_LINE: f32 = 2.;

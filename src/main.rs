@@ -10,6 +10,7 @@ mod default_app;
 mod diagnostics;
 mod downloads;
 mod engine;
+mod help;
 mod instance;
 mod list;
 #[cfg(target_os = "macos")]
