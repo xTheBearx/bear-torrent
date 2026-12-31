@@ -11,6 +11,10 @@ use eframe::egui::{
 pub(super) struct Help {
     pub topic: usize,
     pub search: String,
+    /// How much larger than usual the text is, as a part: 0 is as usual.
+    larger: f32,
+    /// Where the text was last drawn.
+    text: Option<egui::Rect>,
 }
 
 /// How the contents are drawn this time.
@@ -26,12 +30,12 @@ pub(super) fn search_id() -> egui::Id {
 }
 
 /// How a piece of a line is written.
-fn format(ui: &Ui, style: Style) -> TextFormat {
+fn format(ui: &Ui, style: Style, size: f32) -> TextFormat {
     let p = colors(ui);
     let (font_id, background) = match style {
-        Style::Plain => (FontId::proportional(BODY), Color32::TRANSPARENT),
-        Style::Bold => (FontId::new(BODY, semibold()), Color32::TRANSPARENT),
-        Style::Key => (FontId::monospace(BODY), p.chrome),
+        Style::Plain => (FontId::proportional(size), Color32::TRANSPARENT),
+        Style::Bold => (FontId::new(size, semibold()), Color32::TRANSPARENT),
+        Style::Key => (FontId::monospace(size), p.chrome),
     };
     TextFormat {
         font_id,
@@ -41,7 +45,7 @@ fn format(ui: &Ui, style: Style) -> TextFormat {
     }
 }
 
-fn line(ui: &mut Ui, text: &str) {
+fn line(ui: &mut Ui, size: f32, text: &str) {
     let mut job = LayoutJob::default();
     job.wrap.max_width = ui.available_width();
     for (style, words) in help::pieces(text) {
@@ -51,12 +55,12 @@ fn line(ui: &mut Ui, text: &str) {
             }
             _ => words.to_string(),
         };
-        job.append(&words, 0., format(ui, style));
+        job.append(&words, 0., format(ui, style, size));
     }
     ui.add(egui::Label::new(job).wrap());
 }
 
-fn table(ui: &mut Ui, name: usize, rows: &[Vec<String>]) {
+fn table(ui: &mut Ui, size: f32, name: usize, rows: &[Vec<String>]) {
     let left = ui.available_width() * 0.35;
     egui::Grid::new(("help table", name))
         .striped(true)
@@ -66,45 +70,58 @@ fn table(ui: &mut Ui, name: usize, rows: &[Vec<String>]) {
             // The column names say nothing that the rows do not.
             for row in rows.iter().skip(1) {
                 for cell in row {
-                    line(ui, cell);
+                    line(ui, size, cell);
                 }
                 ui.end_row();
             }
         });
 }
 
-fn block(ui: &mut Ui, name: usize, block: &Block) {
+fn block(ui: &mut Ui, size: f32, name: usize, block: &Block) {
     match block {
         Block::Heading(title) => {
             ui.add_space(GAP);
-            ui.label(bold(title, BODY));
+            ui.label(bold(title, size));
         }
-        Block::Words(words) => line(ui, words),
+        Block::Words(words) => line(ui, size, words),
         Block::Item(mark, words) => {
             ui.horizontal_top(|ui| {
-                ui.label(mark);
-                ui.vertical(|ui| line(ui, words));
+                ui.label(egui::RichText::new(mark).size(size));
+                ui.vertical(|ui| line(ui, size, words));
             });
         }
-        Block::Table(rows) => table(ui, name, rows),
+        Block::Table(rows) => table(ui, size, name, rows),
     }
 }
 
-fn page(ui: &mut Ui, number: usize, topic: &Topic) {
+fn page(ui: &mut Ui, zoom: f32, number: usize, topic: &Topic) {
     // Each topic starts at its top.
     egui::ScrollArea::vertical()
         .id_salt(("help page", number))
         .auto_shrink(false)
         .show(ui, |ui| {
-            ui.set_max_width(HELP_PAGE.min(ui.available_width()));
-            ui.label(bold(&topic.title, FIGURE));
+            // Never wider than the window, so that large text wraps inside it.
+            ui.set_max_width(ui.available_width().min(HELP_PAGE * zoom));
+            ui.label(bold(&topic.title, FIGURE * zoom));
             for (i, part) in topic.blocks.iter().enumerate() {
-                block(ui, i, part);
+                block(ui, BODY * zoom, i, part);
             }
         });
 }
 
 impl Help {
+    /// Takes Ctrl and the wheel for the text alone when the pointer is over it.
+    pub fn zoom(&mut self, ctx: &egui::Context, by: f32) -> bool {
+        let at = ctx.input(|i| i.pointer.hover_pos());
+        let over = at
+            .zip(self.text)
+            .is_some_and(|(at, text)| text.contains(at));
+        if over {
+            self.larger = ((1. + self.larger) * by).clamp(0.75, 3.) - 1.;
+        }
+        over
+    }
+
     /// The topics that hold what is typed, keeping one of them chosen.
     fn found(&mut self, topics: &[Topic]) -> Vec<usize> {
         let found: Vec<_> = (0..topics.len())
@@ -178,8 +195,9 @@ impl Help {
             .fill(p.window)
             .inner_margin(Margin::symmetric(16, 12));
         egui::CentralPanel::default().frame(fill).show(ui, |ui| {
+            self.text = Some(ui.max_rect());
             if let Some(topic) = topics.get(self.topic) {
-                page(ui, self.topic, topic);
+                page(ui, 1. + self.larger, self.topic, topic);
             }
         });
     }

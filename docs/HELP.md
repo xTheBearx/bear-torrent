@@ -16,6 +16,7 @@ The things people do most.
 | See a download's details | double-click it |
 | Find a download | `Ctrl+F` |
 | Go back to the list | `Esc` |
+| Make the window larger or smaller | `Ctrl` and the mouse wheel; over the help text, only that text |
 
 ### Download something
 
