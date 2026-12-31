@@ -1,4 +1,4 @@
-Bear Torrent @VERSION@ signs its Windows files. The program itself is the same as 0.4.0.
+Bear Torrent @VERSION@ can update itself. Choose **Help → Check for updates…** from now on. Install this version by hand once, because earlier ones do not have that menu item.
 
 **Downloads wait for a VPN by default.** If you want to use a different connection, open **Settings → Connect through** and select **Any network, even without a VPN**.
 
@@ -17,11 +17,14 @@ On macOS, open the disk image and drag Bear Torrent to Applications. On Linux, o
 
 [Installation and browser setup](https://github.com/xTheBearx/bear-torrent/blob/v@VERSION@/README.md#install) · [SHA-256 checksums][checksums]
 
-## What changed since 0.4.0
+## What changed since 0.4.1
 
-- **Signed Windows files.** The program, the setup and the uninstaller now carry the signature of xTheBearx. Windows can still show a warning, because it is a personal certificate that your PC does not know.
+- **Check for updates.** **Help → Check for updates…** finds the latest release, downloads it, compares it with its published checksum and installs it.
+    - The Windows setup, the DEB and RPM packages and the Linux archive are updated for you. On a Mac, the disk image opens and you drag the app to Applications. A portable copy opens the download page.
+    - Bear Torrent looks only when you ask, and only through the connection you chose for downloads. With **Only a VPN**, connect your VPN first.
+- **Version in the status bar.** The version is always shown at the bottom right of the window.
 
-If you use Linux or a Mac, or 0.4.0 works for you on Windows, you do not need to update. Your settings and downloads are kept if you do. See the [0.4.0 notes](https://github.com/xTheBearx/bear-torrent/releases/tag/v0.4.0) for the latest changes to the program.
+**To update from an earlier version,** close Bear Torrent and install this one over it. Your settings, list and downloads are kept.
 
 Bear Torrent is distributed under the GNU GPL, version 3.
 
