@@ -8,7 +8,7 @@ use crate::{
     engine::Limits,
     network::{self, Adapter, Choice},
     safety,
-    theme::{colors, GAP_GROUP, MENU_ROW},
+    theme::GAP_GROUP,
     widgets::{speed, SPEEDS},
 };
 use default_app::DefaultApp;
@@ -119,8 +119,7 @@ impl Settings {
 
     pub fn show(&mut self, ctx: &egui::Context) -> Result {
         let mut result = Result::default();
-        let open = dialog(ctx, "settings", 600., |ui| {
-            heading(ui, "Settings");
+        let dismissed = dialog(ctx, "Settings", 600., |ui| {
             let search = egui::Id::unique("search settings");
             self.columns(ui, search);
             let changed = self.values != self.before;
@@ -133,7 +132,7 @@ impl Settings {
             }
             result.close = ok || clicked == Some(1);
         });
-        result.close |= !open;
+        result.close |= dismissed.is_some();
         result
     }
 
@@ -160,32 +159,9 @@ impl Settings {
         }
         ui.spacing_mut().item_spacing.y = 0.;
         for (page, name, _) in found {
-            self.page_tab(ui, page, name);
-        }
-    }
-
-    fn page_tab(&mut self, ui: &mut egui::Ui, page: Page, name: &str) {
-        let p = colors(ui);
-        let size = egui::vec2(ui.available_width(), MENU_ROW);
-        let (rect, row) = ui.allocate_exact_size(size, egui::Sense::click());
-        let current = page == self.page;
-        let color = if current { p.on_selection } else { p.text };
-        if current {
-            ui.painter().rect_filled(rect, 0., p.selection);
-        } else if row.hovered() {
-            ui.painter().rect_filled(rect, 0., p.hover);
-        }
-        Columns::new(rect, &[]).text(ui, 0, name.into(), color);
-        row.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Tab, true, current, name)
-        });
-        if row.has_focus() {
-            let line = egui::Stroke::new(2., p.accent);
-            let inside = egui::StrokeKind::Inside;
-            ui.painter().rect_stroke(rect, 0., line, inside);
-        }
-        if row.clicked() {
-            self.page = page;
+            if side_row(ui, page == self.page, name) {
+                self.page = page;
+            }
         }
     }
 

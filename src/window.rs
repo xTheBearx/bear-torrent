@@ -29,6 +29,7 @@ use std::{
 
 mod commands;
 mod dialogs;
+mod help;
 mod lifecycle;
 mod preferences;
 #[cfg(test)]
@@ -59,6 +60,7 @@ use view::review_block;
 pub enum Page {
     List,
     Add,
+    Help,
     /// One transfer: its review, then its details.
     Item(u64),
 }
@@ -66,6 +68,8 @@ pub enum Page {
 pub struct Client {
     engine: Engine,
     pub page: Page,
+    /// The page that Back left.
+    forward: Option<Page>,
     pub items: Vec<Item>,
     table: Table,
     store: Option<Store>,
@@ -82,20 +86,50 @@ pub struct Client {
     incoming: mpsc::Receiver<Vec<String>>,
     folder: PathBuf,
     seed: bool,
-    /// Give the keyboard to the field for a link, or to the filter.
-    focus_source: bool,
-    focus_filter: bool,
+    /// Give the keyboard to a field.
+    wants: Wants,
     limits: Limits,
     /// What transfers may connect through.
     choice: Choice,
     dialog: Dialog,
+    help: help::Help,
     /// Something to say once, at the top of the page.
     notice: String,
     closing: Closing,
     /// The user is looking at this window.
     focused: Arc<AtomicBool>,
+    look: Look,
+}
+
+/// The theme and the size of the window's contents.
+struct Look {
     theme: ThemePreference,
     zoom: f32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            theme: ThemePreference::Dark,
+            zoom: 1.,
+        }
+    }
+}
+
+/// The field that is to get the keyboard.
+struct Wants {
+    link: bool,
+    filter: bool,
+}
+
+impl Wants {
+    /// As at the start: the field for a link.
+    fn link() -> Self {
+        Self {
+            link: true,
+            filter: false,
+        }
+    }
 }
 
 /// Closing the window interrupts downloads, so ask first.
@@ -124,6 +158,7 @@ impl Client {
         Self {
             engine,
             page: Page::Add,
+            forward: None,
             items: Vec::new(),
             data_directory: None,
             restore_warning: None,
@@ -137,17 +172,16 @@ impl Client {
             incoming,
             folder: PathBuf::new(),
             seed: false,
-            focus_source: true,
-            focus_filter: false,
+            wants: Wants::link(),
             table: Table::default(),
             dialog: Dialog::None,
+            help: Default::default(),
             limits: Limits::default(),
             choice: Choice::default(),
             notice: String::new(),
             closing: Closing::No,
             focused: Arc::new(AtomicBool::new(true)),
-            theme: ThemePreference::Dark,
-            zoom: 1.,
+            look: Look::default(),
         }
     }
 }
@@ -195,7 +229,7 @@ impl eframe::App for Client {
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.window(ui);
-        self.zoom = ui.ctx().zoom_factor();
+        self.look.zoom = ui.ctx().zoom_factor();
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

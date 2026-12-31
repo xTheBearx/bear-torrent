@@ -46,10 +46,10 @@ impl Client {
     pub fn restore(&mut self, saved: Saved, ctx: &egui::Context) {
         self.limits = saved.limits;
         self.choice = saved.choice;
-        self.theme = saved.theme;
+        self.look.theme = saved.theme;
         self.seed = saved.seed;
         self.folder = saved.folder.unwrap_or_default();
-        ctx.set_theme(self.theme);
+        ctx.set_theme(self.look.theme);
         ctx.set_zoom_factor(saved.zoom);
     }
 
@@ -66,8 +66,8 @@ impl Client {
                 .set_string(key, limit.map_or(0, NonZeroU32::get).to_string());
         }
         storage.set_string("network", self.choice.save());
-        storage.set_string("zoom", self.zoom.to_string());
-        let theme = match self.theme {
+        storage.set_string("zoom", self.look.zoom.to_string());
+        let theme = match self.look.theme {
             ThemePreference::System => "system",
             ThemePreference::Light => "light",
             ThemePreference::Dark => "dark",

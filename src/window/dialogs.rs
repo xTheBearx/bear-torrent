@@ -8,14 +8,12 @@ pub(super) enum Dialog {
     #[default]
     None,
     Settings(Box<Settings>),
-    Help,
     About,
     Updates(Box<Updates>),
 }
 
 impl Client {
     fn closing_message(&self, ui: &mut egui::Ui) {
-        ui.label(bold("Close during a download?", BODY));
         if self.store.is_none() {
             ui.label(
                 "The download list is unavailable. Changes will be lost \
@@ -37,7 +35,8 @@ impl Client {
             self.closing = Closing::No;
             return;
         }
-        let open = dialog(ctx, "closing", 360., |ui| {
+        let title = "Close during a download?";
+        let dismissed = dialog(ctx, title, 360., |ui| {
             self.closing_message(ui);
             ui.add_space(6.);
             let clicked = dialog_buttons(
@@ -51,7 +50,7 @@ impl Client {
                 self.closing = Closing::No;
             }
         });
-        if !open && self.closing == Closing::Asking {
+        if dismissed.is_some() && self.closing == Closing::Asking {
             self.closing = Closing::No;
         }
     }
@@ -67,7 +66,6 @@ impl Client {
                 }
                 result.close
             }
-            Dialog::Help => help(ctx),
             Dialog::About => about(ctx),
             Dialog::Updates(updates) => {
                 let wish = updates.show(ctx);
@@ -84,40 +82,10 @@ impl Client {
     }
 }
 
-/// Both return true when they close.
-fn help(ctx: &egui::Context) -> bool {
-    let mut close = false;
-    let open = dialog(ctx, "help", 460., |ui| {
-        heading(ui, "How to use Bear Torrent");
-        for (i, step) in [
-            "Connect your VPN. Without one nothing downloads, unless you \
-             allow it in Settings.",
-            "Click a magnet link in your browser, or add a link or a .torrent \
-             file here.",
-            "Look at the files, untick what you do not want, and choose Start \
-             download.",
-            "When it is done, choose Open folder.",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            ui.label(format!("{}.  {step}", i + 1));
-        }
-        ui.add_space(6.);
-        ui.weak(
-            "If a download finds no peers for a long time, nobody may be \
-             sharing it now. Every command is in the menus, with its keys.",
-        );
-        ui.add_space(6.);
-        close =
-            dialog_buttons(ui, &[("Close", true)]).is_some() || enter(ui, None);
-    });
-    close || !open
-}
-
+/// Returns true when it closes.
 fn about(ctx: &egui::Context) -> bool {
     let mut close = false;
-    let open = dialog(ctx, "about", 380., |ui| {
+    let dismissed = dialog(ctx, "About Bear Torrent", 380., |ui| {
         let version = concat!("Bear Torrent ", env!("CARGO_PKG_VERSION"));
         ui.label(bold(version, BODY));
         ui.label("Downloads torrents, through your VPN.");
@@ -128,5 +96,5 @@ fn about(ctx: &egui::Context) -> bool {
         close =
             dialog_buttons(ui, &[("Close", true)]).is_some() || enter(ui, None);
     });
-    close || !open
+    close || dismissed.is_some()
 }

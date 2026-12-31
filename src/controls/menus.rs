@@ -1,7 +1,7 @@
 //! Menu containers, command rows and separators.
 
-use super::{line, width_of, words};
-use crate::theme::{colors, MENU_ROW};
+use super::{line, width_of, words, Columns};
+use crate::theme::{colors, MARK_LINE, MENU_ROW};
 use eframe::egui::{self, Rect, Role, Sense, Ui, WidgetInfo};
 
 fn palette(
@@ -97,4 +97,26 @@ pub fn menu(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) {
         menu_body(ui, 250.);
         add(ui);
     });
+}
+
+/// One row of a list at a side, such as the pages of the settings. Returns
+/// true when it is chosen.
+pub fn side_row(ui: &mut Ui, current: bool, name: &str) -> bool {
+    let p = colors(ui);
+    let size = egui::vec2(ui.available_width(), MENU_ROW);
+    let (rect, row) = ui.allocate_exact_size(size, Sense::click());
+    let color = if current { p.on_selection } else { p.text };
+    if current {
+        ui.painter().rect_filled(rect, 0., p.selection);
+    } else if row.hovered() {
+        ui.painter().rect_filled(rect, 0., p.hover);
+    }
+    Columns::new(rect, &[]).text(ui, 0, name.into(), color);
+    row.widget_info(|| WidgetInfo::selected(Role::Tab, true, current, name));
+    if row.has_focus() {
+        let line = egui::Stroke::new(MARK_LINE, p.accent);
+        let inside = egui::StrokeKind::Inside;
+        ui.painter().rect_stroke(rect, 0., line, inside);
+    }
+    row.clicked()
 }

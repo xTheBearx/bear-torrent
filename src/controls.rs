@@ -9,10 +9,10 @@ mod menus;
 
 pub use bars::{alarm, bar, fact, icon_button, view, Icon};
 pub use buttons::{main_button, tool, work_button, Work};
-pub use dialogs::{dialog, dialog_buttons, enter};
-pub use display::{card, heading, note, progress, table_title, Columns, Tone};
+pub use dialogs::{dialog, dialog_buttons, enter, Dismiss};
+pub use display::{card, note, progress, table_title, Columns, Tone};
 pub use fields::{drop_down, field, options, tick};
-pub use menus::{menu, menu_body, menu_line, menu_row};
+pub use menus::{menu, menu_body, menu_line, menu_row, side_row};
 
 use crate::theme::{colors, BODY, LINE, MARK_LINE};
 use eframe::egui::{

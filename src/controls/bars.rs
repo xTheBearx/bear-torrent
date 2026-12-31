@@ -15,28 +15,56 @@ pub fn bar(fill: Color32) -> Frame {
         .inner_margin(Margin::symmetric(8, 0))
 }
 
+/// The lines of an icon.
+type Lines = &'static [&'static [(f32, f32)]];
+
+const DOWNLOADS: Lines = &[
+    &[(8., 2.), (8., 10.)],
+    &[(4.5, 6.8), (8., 10.3), (11.5, 6.8)],
+    &[(2., 10.5), (2., 14.), (14., 14.), (14., 10.5)],
+];
+const ADD: Lines = &[&[(8., 2.5), (8., 13.5)], &[(2.5, 8.), (13.5, 8.)]];
+const BACK: Lines =
+    &[&[(14., 8.), (2.5, 8.)], &[(7., 3.5), (2.5, 8.), (7., 12.5)]];
+const FORWARD: Lines = &[
+    &[(2., 8.), (13.5, 8.)],
+    &[(9., 3.5), (13.5, 8.), (9., 12.5)],
+];
+/// A question mark.
+const HELP: Lines = &[
+    &[
+        (5., 5.),
+        (5.9, 3.),
+        (8., 2.4),
+        (10.2, 3.),
+        (11., 4.9),
+        (10.2, 6.8),
+        (8., 8.4),
+        (8., 10.4),
+    ],
+    &[(8., 13.4), (8., 13.6)],
+];
+
 /// Drawn on a grid of 16.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
     Downloads,
     Add,
     Back,
+    Forward,
+    Help,
 }
 
 fn draw(ui: &Ui, icon: Icon, rect: Rect, color: Color32) {
     let unit = rect.width() / 16.;
     let at = |x: f32, y: f32| rect.min + egui::vec2(x, y) * unit;
     let stroke = Stroke::new(1.3 * unit, color);
-    let lines: &[&[(f32, f32)]] = match icon {
-        Icon::Downloads => &[
-            &[(8., 2.), (8., 10.)],
-            &[(4.5, 6.8), (8., 10.3), (11.5, 6.8)],
-            &[(2., 10.5), (2., 14.), (14., 14.), (14., 10.5)],
-        ],
-        Icon::Add => &[&[(8., 2.5), (8., 13.5)], &[(2.5, 8.), (13.5, 8.)]],
-        Icon::Back => {
-            &[&[(14., 8.), (2.5, 8.)], &[(7., 3.5), (2.5, 8.), (7., 12.5)]]
-        }
+    let lines = match icon {
+        Icon::Downloads => DOWNLOADS,
+        Icon::Add => ADD,
+        Icon::Back => BACK,
+        Icon::Forward => FORWARD,
+        Icon::Help => HELP,
     };
     for points in lines {
         let points: Vec<_> = points.iter().map(|(x, y)| at(*x, *y)).collect();

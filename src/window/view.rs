@@ -60,7 +60,7 @@ impl Client {
                     .hint_text(hint)
                     .desired_width(ui.available_width().min(170.) - 12.);
                 let edit = field(ui, edit, filter_id());
-                if std::mem::take(&mut self.focus_filter) {
+                if std::mem::take(&mut self.wants.filter) {
                     edit.request_focus();
                 }
             });
@@ -137,7 +137,7 @@ impl Client {
             .frame(bar(c.panel))
             .show(ui, |ui| self.views_bar(ui));
         self.status_bar(ui);
-        if self.page != Page::Add {
+        if !matches!(self.page, Page::Add | Page::Help) {
             egui::Panel::top("page bar")
                 .exact_size(PAGE_BAR)
                 .frame(bar(c.chrome))
@@ -175,6 +175,22 @@ impl Client {
             });
     }
 
+    /// What fills the window between the bars.
+    fn central(&mut self, ui: &mut egui::Ui) {
+        if self.page == Page::Help {
+            self.help_page(ui);
+        } else {
+            self.page_content(ui);
+        }
+    }
+
+    fn help_page(&mut self, ui: &mut egui::Ui) {
+        let focus = std::mem::take(&mut self.wants.filter);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new())
+            .show(ui, |ui| self.help.show(ui, focus));
+    }
+
     pub fn window(&mut self, ui: &mut egui::Ui) {
         if self.show_blocking_status(ui) {
             return;
@@ -188,8 +204,12 @@ impl Client {
             }
         }
         self.bars(ui);
-        self.page_content(ui);
+        self.central(ui);
         if self.page != before {
+            // Going somewhere new leaves nothing ahead.
+            if self.page != Page::List {
+                self.forward = None;
+            }
             self.notice.clear();
         }
         let running = |i: &Item| !i.progress().phase().ended();
@@ -297,7 +317,7 @@ impl Client {
                 .hint_text("magnet:?xt=…")
                 .desired_width(f32::INFINITY);
             let edit = field(ui, edit, id);
-            if std::mem::take(&mut self.focus_source) {
+            if std::mem::take(&mut self.wants.link) {
                 edit.request_focus();
             }
             submit =

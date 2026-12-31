@@ -122,3 +122,15 @@ async fn the_same_torrent_is_not_added_twice() {
     );
     assert_eq!(client.page, Page::List);
 }
+
+#[tokio::test]
+async fn forward_returns_to_the_page_that_back_left() {
+    use super::commands::Command;
+    let ctx = egui::Context::default();
+    let mut client = client(None, &[]);
+    assert!(client.can(Command::Forward).is_err());
+    client.run(Command::Back, &ctx);
+    assert_eq!(client.page, Page::List);
+    client.run(Command::Forward, &ctx);
+    assert_eq!(client.page, Page::Add);
+}

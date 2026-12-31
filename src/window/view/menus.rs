@@ -66,11 +66,17 @@ impl Client {
         });
     }
 
+    fn page_rows(&self, ui: &mut egui::Ui, row: &mut MenuRow<'_>) {
+        row(ui, Command::Back, "Back", false);
+        row(ui, Command::Forward, "Forward", false);
+        row(ui, Command::Downloads, "Downloads", self.page == Page::List);
+        row(ui, Command::Add, "Add torrent", self.page == Page::Add);
+        row(ui, Command::Help, "Help", self.page == Page::Help);
+    }
+
     fn view_menu(&self, ui: &mut egui::Ui, row: &mut MenuRow<'_>) {
         menu(ui, "View", |ui| {
-            row(ui, Command::Back, "Back", false);
-            row(ui, Command::Downloads, "Downloads", self.page == Page::List);
-            row(ui, Command::Add, "Add torrent", self.page == Page::Add);
+            self.page_rows(ui, row);
             menu_line(ui);
             for (theme, name) in [
                 (ThemePreference::System, "Follow system theme"),
@@ -81,7 +87,7 @@ impl Client {
                     ui,
                     Command::Appearance(Appearance::Theme(theme)),
                     name,
-                    self.theme == theme,
+                    self.look.theme == theme,
                 );
             }
             menu_line(ui);
@@ -119,17 +125,26 @@ impl Client {
         }
     }
 
+    fn arrow(
+        &mut self,
+        ui: &mut egui::Ui,
+        command: Command,
+        icon: Icon,
+        name: &str,
+    ) {
+        let can = self.can(command).is_ok();
+        let keys = command.keys().map(|k| ui.ctx().format_shortcut(&k));
+        let tip = format!("{name} ({})", keys.unwrap_or_default());
+        if icon_button(ui, can, icon, &tip).clicked() {
+            self.run(command, ui.ctx());
+        }
+    }
+
     pub(super) fn views_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 0.;
-            let back = Command::Back;
-            let can = self.can(back).is_ok();
-            let keys = ui.ctx().format_shortcut(&back.keys().unwrap());
-            if icon_button(ui, can, Icon::Back, &format!("Back ({keys})"))
-                .clicked()
-            {
-                self.run(back, ui.ctx());
-            }
+            self.arrow(ui, Command::Back, Icon::Back, "Back");
+            self.arrow(ui, Command::Forward, Icon::Forward, "Forward");
             let list = match self.items.len() {
                 0 => "Downloads".into(),
                 n => format!("Downloads ({n})"),
@@ -138,8 +153,13 @@ impl Client {
             if view(ui, Icon::Downloads, &list, here).clicked() {
                 self.page = Page::List;
             }
-            if view(ui, Icon::Add, "Add torrent", !here).clicked() && here {
+            let adding = self.page == Page::Add;
+            if view(ui, Icon::Add, "Add torrent", adding).clicked() && !adding {
                 self.run(Command::Add, ui.ctx());
+            }
+            let helping = self.page == Page::Help;
+            if view(ui, Icon::Help, "Help", helping).clicked() {
+                self.run(Command::Help, ui.ctx());
             }
         });
     }

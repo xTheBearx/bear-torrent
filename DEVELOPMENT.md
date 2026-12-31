@@ -51,6 +51,7 @@ Open the resulting `.dmg` and drag Bear Torrent to Applications. The packaging s
 | Area | Responsibility |
 |---|---|
 | [Window](src/window.rs) | The event loop owns the client. [State](src/window/state.rs) handles the queue and duplicate ownership. [Menus](src/window/view/menus.rs) and keyboard shortcuts share the same [commands](src/window/commands.rs). |
+| [Help](docs/HELP.md) | The **Help** view shows this file, built into the app. [The parser](src/help.rs) reads it and [the view](src/window/help.rs) draws it. A test holds **All keys** to the commands. |
 | [Desktop work](src/window/lifecycle.rs) | [Pending](src/background.rs) delivers list restoration, native picker results and adapter scans without waiting in a frame. The engine checks the connection choice again before publishing a scan result. |
 | [Transfers](src/transfer.rs) | [Preparation](src/transfer/preparation.rs) checks proposed files. The [worker](src/transfer/execution.rs) keeps the job, accepted selection and pause request across adapter changes. Each attempt owns its own engine handle. [Progress](src/transfer/progress.rs) derives phase and command availability from `Activity`. Use those types in tests. The window formats names and units. |
 | [Downloads](src/downloads.rs) | Selection and filtering share a visibility rule. Sorting uses numeric values before rounding. Table layout, details, action availability and presentation are separate. |
@@ -58,7 +59,7 @@ Open the resulting `.dmg` and drag Bear Torrent to Applications. The packaging s
 | [Updates](src/update.rs) | The [fetcher](src/update/fetch.rs) follows the engine's network and accepts only HTTPS from GitHub. The [installer](src/update/install.rs) updates a copy the way it was installed. It finds files by their release names and `SHA256SUMS`, so keep both unchanged. The Windows setup takes `/S /UPDATE` to wait for the app to close and open it again. The [dialog](src/window/updates.rs) holds the stages. |
 | [Persistence](src/list.rs) | The [list writer](src/list/writer.rs) retries only the newest pending change for each torrent. [Shutdown](src/window/shutdown.rs) requests a final save and polls its acknowledgement before closing. A failed save can be retried. |
 
-The app distinguishes an unreadable list from an empty one and reports skipped entries while retaining their original error causes. The [diagnostic writer](src/diagnostics.rs) uses a bounded queue and rotates the log at 256 KiB. It may drop events if the queue fills or the disk is unavailable. Log only fixed operation names and error categories. Keep raw engine errors and any identifiers out of the logs.
+The app distinguishes an unreadable list from an empty one and reports skipped entries while retaining their original error causes. The [diagnostic writer](src/diagnostics.rs) uses a bounded queue and rotates the log at 256 KiB. It may drop events if the queue fills or the disk is unavailable. Log only fixed operation names, error categories and the source position of a panic. Keep raw engine errors and any identifiers out of the logs.
 
 ## Source quality
 
