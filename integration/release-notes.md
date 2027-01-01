@@ -1,4 +1,4 @@
-Bear Torrent @VERSION@ can update itself. Choose **Help → Check for updates…** from now on. Install this version by hand once, because earlier ones do not have that menu item.
+From 0.5.0, choose **Help → Check for updates…** to get this version.
 
 **Downloads wait for a VPN by default.** If you want to use a different connection, open **Settings → Connect through** and select **Any network, even without a VPN**.
 
@@ -17,12 +17,14 @@ On macOS, open the disk image and drag Bear Torrent to Applications. On Linux, o
 
 [Installation and browser setup](https://github.com/xTheBearx/bear-torrent/blob/v@VERSION@/README.md#installation-and-updates) · [SHA-256 checksums][checksums]
 
-## What changed since 0.4.1
+## What changed since 0.5.0
 
-- **Check for updates.** **Help → Check for updates…** finds the latest release, downloads it, compares it with its published checksum and installs it.
-    - The Windows setup, the DEB and RPM packages and the Linux archive are updated for you. On a Mac, the disk image opens and you drag the app to Applications. A portable copy opens the download page.
-    - Bear Torrent looks only when you ask, and only through the connection you chose for downloads. With **Only a VPN**, connect your VPN first.
-- **Version in the status bar.** The version is always shown at the bottom right of the window.
+- **Missing files.** If a saved download's files are gone, Bear Torrent says so instead of quietly downloading them again. **Try again** downloads them anew. A download folder that is away, such as an unplugged drive, is remembered.
+- **Pause** also works while a download checks its files or waits for the VPN.
+- **Safety.** Older Office files, such as `.doc` and `.xls`, are listed first with the other files that can run code.
+- **Keyboard and menus.** Column titles and widths work from the keyboard, `Esc` empties a filter or search, and the menus hold more commands. Commands that cannot be used say why.
+- **Easier to read.** Long names keep their ending, error messages can be copied, and the bar above the list wraps in a narrow window.
+- **Network.** Proxy settings of the computer are no longer used for trackers.
 
 **To update from an earlier version,** close Bear Torrent and install this one over it. Your settings, list and downloads are kept.
 
