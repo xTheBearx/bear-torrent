@@ -1,4 +1,4 @@
-# Create a Windows signing key and store it as GitHub Actions secrets.
+# Create a Windows signing key and save it in the release environment.
 # Run once on your own PC. GitHub holds the only copy unless you use -Backup.
 param(
     [string]$Name = 'xTheBearx', # Shown by Windows as the publisher.
@@ -40,16 +40,16 @@ if ($Backup) {
     [IO.File]::WriteAllBytes($Backup, $pfx)
 }
 
-$page = "https://github.com/$Repository/settings/secrets/actions/new"
+$page = "https://github.com/$Repository/settings/environments"
 try {
     foreach ($secret in @(
             @('WINDOWS_CERTIFICATE', [Convert]::ToBase64String($pfx)),
             @('WINDOWS_CERTIFICATE_PASSWORD', $password))) {
         Set-Clipboard $secret[1]
         Write-Host "`nThe value of $($secret[0]) is on the clipboard."
-        Write-Host "Open $page"
+        Write-Host "Open $page, then the release environment"
         Write-Host ("Name: $($secret[0])   Secret: paste   " +
-            'Then choose Add secret.')
+            'under Environment secrets.')
         [void](Read-Host 'Press Enter when it is saved')
     }
 } finally {

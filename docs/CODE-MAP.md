@@ -49,7 +49,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `integration/vendor.py` | Check Cargo overrides and compare them with unpacked upstream crates. |
 | `packaging/linux.sh` | Builds a .deb, an .rpm and a .tar.gz for the binary's processor. |
 | `packaging/macos.sh` | Builds a disk image for Intel and Apple Macs. |
-| `packaging/new-signing-key.ps1` | Create a Windows signing key and store it as GitHub Actions secrets. |
+| `packaging/new-signing-key.ps1` | Create a Windows signing key and save it in the release environment. |
 | `packaging/sign.sh` | Signs a Windows program in place: sign.sh FILE The key comes from WINDOWS_CERTIFICATE (a .pfx in base64) and WINDOWS_CERTIFICATE_PASSWORD. |
 | `packaging/windows.nsi` | Windows setup program. |
 | `packaging/windows.sh` | Builds the Windows ZIP and installer. |

@@ -176,6 +176,6 @@ To use the same self-signed certificate for future releases, run the following c
 powershell -ExecutionPolicy Bypass -File packaging\new-signing-key.ps1
 ```
 
-The script guides you through adding `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` as GitHub Actions secrets. Keep the key and password out of the repository. The script only saves a local copy if you specify `-Backup` with a private path outside the project.
+The script guides you through adding `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` to the repository's `release` environment. In **Settings**, **Environments**, create it first and allow only `main` to use it. Keep the key and password out of the repository. The script only saves a local copy if you specify `-Backup` with a private path outside the project.
 
 A run on `main` signs the program, installer and uninstaller. Other branches build unsigned files. It stops before publishing if a secret is missing. Without the secrets, `packaging/windows.sh` still builds unsigned files on your own computer. Windows may still show an unknown publisher for a self-signed certificate on computers that do not trust it. The same secrets accept a base64-encoded `.pfx` code-signing certificate and its password.
