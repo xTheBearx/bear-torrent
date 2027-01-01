@@ -34,7 +34,9 @@ Choose **Help → Check for updates…**. If there is a newer version, click **D
 - **macOS** — The disk image opens. Quit Bear Torrent, then drag the new one to **Applications**.
 - **Portable copy or your own build** — Bear Torrent opens the download page.
 
-Bear Torrent looks for updates only when you ask. It contacts GitHub through the connection you chose for downloads, so with **Only a VPN** you need to connect your VPN first. It installs a file only if it matches the checksum published with the release. Versions up to 0.4.1 don't have this menu item. Close them and install the new version over the old one.
+Bear Torrent looks for updates only when you ask. It contacts GitHub through the connection you chose for downloads, so with **Only a VPN** you need to connect your VPN first. From 0.6.1, automatic installation requires a signed list of downloads for this version and a matching SHA-256 checksum. A failed check stops the update. **Help → About Bear Torrent** shows the signing certificate's fingerprint. You can cancel a download before installation starts. If Windows says the app is in use, close it before retrying.
+
+Versions up to 0.4.1 don't have this menu item. Close them and install the new version over the old one.
 
 ## Getting started
 

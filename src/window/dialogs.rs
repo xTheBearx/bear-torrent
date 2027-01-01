@@ -86,13 +86,14 @@ impl Client {
 fn about(ctx: &egui::Context) -> bool {
     let mut close = false;
     let dismissed = dialog(ctx, "About Bear Torrent", 380., |ui| {
-        let version = concat!("Bear Torrent ", env!("CARGO_PKG_VERSION"));
-        ui.label(bold(version, BODY));
+        ui.label(bold(release::build(), BODY));
         ui.label("Downloads torrents, through your VPN.");
         ui.weak(
             "Free software under the GNU GPL, version 3, without any warranty.",
         );
-        ui.add_space(6.);
+        release::release_notes(ui);
+        release::details(ui);
+        ui.add_space(GAP);
         close =
             dialog_buttons(ui, &[("Close", true)]).is_some() || enter(ui, None);
     });

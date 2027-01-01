@@ -1,4 +1,5 @@
-From 0.5.0, choose **Help → Check for updates…** to get this version.
+Bear Torrent @VERSION@ adds signed update checks and safer Windows upgrades.
+From 0.6.0, choose **Help → Check for updates…** or install over your current copy.
 
 **Downloads wait for a VPN by default.** If you want to use a different connection, open **Settings → Connect through** and select **Any network, even without a VPN**.
 
@@ -15,18 +16,19 @@ From 0.5.0, choose **Help → Check for updates…** to get this version.
 
 On macOS, open the disk image and drag Bear Torrent to Applications. On Linux, open the DEB or RPM in your package manager. For a Linux archive, extract it and run `bash integration/install.sh bear-torrent` inside the extracted directory.
 
-[Installation and browser setup](https://github.com/xTheBearx/bear-torrent/blob/v@VERSION@/README.md#installation-and-updates) · [SHA-256 checksums][checksums]
+[Installation and browser setup](https://github.com/xTheBearx/bear-torrent/blob/v@VERSION@/README.md#installation-and-updates) · [SHA-256 checksums][checksums] · [Signature][signature]
 
-## What changed since 0.5.0
+## What changed since 0.6.0
 
-- **Missing files.** If a saved download's files are gone, Bear Torrent says so instead of quietly downloading them again. **Try again** downloads them anew. A download folder that is away, such as an unplugged drive, is remembered.
-- **Pause** also works while a download checks its files or waits for the VPN.
-- **Safety.** Older Office files, such as `.doc` and `.xls`, are listed first with the other files that can run code.
-- **Keyboard and menus.** Column titles and widths work from the keyboard, `Esc` empties a filter or search, and the menus hold more commands. Commands that cannot be used say why.
-- **Easier to read.** Long names keep their ending, error messages can be copied, and the bar above the list wraps in a narrow window.
-- **Network.** Proxy settings of the computer are no longer used for trackers.
-
-**To update from an earlier version,** close Bear Torrent and install this one over it. Your settings, list and downloads are kept.
+- **Updates** verify the publisher's signature on the download list and check
+  the selected package against it. New installs use this for future updates.
+- **Windows setup** checks a staged copy before replacing the installed app.
+  If the file is busy, close Bear Torrent and try again. Windows may still
+  warn about the self-signed certificate.
+- **Help** shows the version, architecture, release notes and certificate
+  fingerprint. You can cancel a download before installation starts.
+- **Your connection and transfers** keep their settings across an upgrade.
+  A paused download stays paused.
 
 Bear Torrent is distributed under the GNU GPL, version 3.
 
@@ -42,3 +44,4 @@ Bear Torrent is distributed under the GNU GPL, version 3.
 [zip-x64]: @DOWNLOAD@/bear-torrent-@VERSION@-windows-x64.zip
 [zip-arm64]: @DOWNLOAD@/bear-torrent-@VERSION@-windows-arm64.zip
 [checksums]: @DOWNLOAD@/SHA256SUMS
+[signature]: @DOWNLOAD@/SHA256SUMS.sig

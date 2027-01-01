@@ -167,7 +167,38 @@ After adding or moving a source file run `python3 integration/code_map.py`. Afte
 2. Update [the release notes](integration/release-notes.md). Keep the `@VERSION@` and `@DOWNLOAD@` placeholders. Merge the manifest, lockfile and notes into `main`.
 3. On GitHub, open **Actions → Release → Run workflow**, select `main` and start the run.
 
-The [release workflow](.github/workflows/release.yml) builds and tests the platform packages. The publish job checks for an existing tag and verifies that all 11 expected packages are present and nonempty. It generates `SHA256SUMS`, fills in the release notes and publishes the tag and release for the selected commit. An existing version stops publication.
+The [release workflow](.github/workflows/release.yml) builds and tests the platform packages. The publish job checks for an existing tag and verifies that all 11 expected packages are present and nonempty. It verifies the signed checksums, fills in the release notes and publishes the tag and release for the selected commit. An existing version stops publication.
+
+### Signed update lists
+
+The [manifest tool](packaging/manifest.sh) signs the exact bytes of
+`SHA256SUMS` with RSA PKCS#1 v1.5 and SHA-256. Only the signing step
+can use the PFX. The publish job validates all 11 downloads against the
+list and checks its detached signature against the pinned public key.
+Run `python3 integration/release.py --assets out` on Linux with OpenSSL and
+the 13 downloaded files. The tag and filenames must match this checkout.
+
+Older clients can still read the standard two-space checksum format.
+New updaters require `SHA256SUMS.sig` and the exact ordered set of
+application, version, platform and architecture names. Keep this list
+stable. Stage changes with a compatible client before switching formats.
+Previous clients cannot retroactively verify the new signature.
+
+To rotate keys, first ship a transition version signed with the old key
+that trusts the next key too. Keep encrypted offline backups separate
+from the repository. If the old key is unavailable or compromised, use a
+manual upgrade with a separately verified new fingerprint. Coordinate
+all three apps, update the certificate, fingerprint tests, user notices
+and environment secrets, then remove the retired key from later builds.
+Regenerate the public updater key from the reviewed certificate with
+
+```sh
+openssl x509 -inform DER -in packaging/Bear-Windows.cer -pubkey -noout |
+  openssl rsa -RSAPublicKey_out -pubin -outform DER -out packaging/Bear-Update.der
+```
+
+See [Windows upgrade tests](docs/WINDOWS-UPGRADE.md) for the supported
+upgrade path and the checks that run before publication.
 
 ### Windows signing
 
@@ -175,7 +206,7 @@ Bear Torrent, Bear PDF and Bear Player share the public certificate
 [`packaging/Bear-Windows.cer`](packaging/Bear-Windows.cer). Bear Torrent
 already uses this key. Leave its GitHub secrets in place for normal releases.
 The SHA-256 fingerprint of the certificate in both Windows installers
-for version 0.6.0 is
+for versions 0.6.0 and 0.6.1 is
 
 ```text
 160C2F72951DE003913995F9FFCA72054886BE70D5067376BACDC0DE1D62304A

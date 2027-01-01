@@ -9,3 +9,5 @@
 *.ttf binary
 *.torrent binary
 *.cer binary
+*.der binary
+*.sig binary

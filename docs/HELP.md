@@ -97,9 +97,21 @@ still be harmful: look through the list and scan files you do not know.
 
 ## Updates and problems
 
-**Help**, **Check for updates…** looks on GitHub, only when you ask and through
-the connection you chose for downloads. A file is installed only if it matches
-the checksum of the release.
+**Help**, **About Bear Torrent** shows your version and processor architecture.
+**Signing details** shows the expected publisher, xTheBearx. **Copy fingerprint**
+copies the SHA-256 fingerprint of the certificate used to sign release checksums
+and Windows installers.
+
+**Help**, **Check for updates…** contacts GitHub only when you ask, through the
+connection you chose for transfers. **Release notes** opens that version on
+GitHub in your browser, which uses its own network settings. Copies installed
+without a setup or package can use that page for manual downloads.
+
+Before installing, Bear Torrent checks the publisher's signature on the release
+checksums and compares the download with its checksum. If a check fails, the
+update stops. Check your chosen connection and try again later. You can cancel
+until installation starts. On restart, saved active transfers resume and paused
+ones stay paused.
 
 **Help**, **Open diagnostics folder** shows the log. It holds times, operations
 and kinds of error, never names, paths, links or addresses. The folder also

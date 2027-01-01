@@ -22,6 +22,7 @@ def commands(platform, libraries, bear_design=None):
             "advisory",
         ]
     yield [sys.executable, "integration/test_checks.py"]
+    yield [sys.executable, "integration/release.py"]
     yield [sys.executable, "integration/code_map.py", "--check"]
     yield [sys.executable, "integration/third_party.py", "--check"]
     yield ["cargo", "fmt", "--check", "-p", "bear-torrent"]
@@ -45,6 +46,7 @@ def desktop_commands(platform):
     """Test the desktop integration available on the host."""
     if platform == "linux":
         yield [sys.executable, "integration/test_windows_signing.py"]
+        yield [sys.executable, "integration/test_manifest.py"]
         yield ["bash", "integration/test-linux.sh"]
     elif platform == "win32":
         yield [

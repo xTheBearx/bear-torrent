@@ -38,10 +38,15 @@ own descriptions. After adding, moving or redescribing a file, run
 | `integration/code_map.py` | Write the list of source files at the end of docs/CODE-MAP.md. |
 | `integration/install.ps1` | Install Bear Torrent and register Windows handlers for the current user. |
 | `integration/install.sh` | Install Bear Torrent and register desktop handlers for the current user. |
+| `integration/previous-release.sh` | Download only the previous release fixtures pinned for this native runner. |
+| `integration/release.py` | Check version and download contracts before building or publishing. |
+| `integration/test-linux-upgrade.sh` | Exercise installation, upgrade and removal in a disposable Linux container. |
 | `integration/test-linux.sh` | Exercise installation and removal in a temporary desktop profile. |
 | `integration/test-macos.rs` | Run on the main thread with `cargo test --test macos-open`. |
 | `integration/test-windows-package.ps1` | Run with pwsh on any desktop. |
+| `integration/test-windows-upgrade.ps1` | Exercise signed upgrades on a clean, disposable Windows release runner. |
 | `integration/test_checks.py` | Offline tests for local checks, vendor patches and dependency reports. |
+| `integration/test_manifest.py` | Exercise the release signer with a temporary, unrelated identity. |
 | `integration/test_windows_signing.py` | Exercise Windows release signing offline, using only a disposable PFX. |
 | `integration/third_party.py` | Write THIRD-PARTY.txt, the licences of what the program ships from others. |
 | `integration/uninstall.ps1` | Removes what install.ps1 added. |
@@ -50,6 +55,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `integration/vendor.py` | Check Cargo overrides and compare them with unpacked upstream crates. |
 | `packaging/linux.sh` | Builds a .deb, an .rpm and a .tar.gz for the binary's processor. |
 | `packaging/macos.sh` | Builds a disk image for Intel and Apple Macs. |
+| `packaging/manifest.sh` | Sign or verify the exact legacy checksum file for one desktop release. |
 | `packaging/set-signing-key.ps1` | Configure GitHub release secrets using the original Bear Torrent PFX. |
 | `packaging/sign.sh` | Sign a Windows executable and verify it against the shared Bear certificate. |
 | `packaging/test-signing-key.ps1` | Exercise release provisioning offline with a temporary key and a fake CLI. |
@@ -108,6 +114,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `src/update/fetch.rs` | Read from GitHub over HTTPS, only through the chosen network. |
 | `src/update/fetch/tests.rs` | Downloads from a small server on this computer. |
 | `src/update/install.rs` | How this copy was installed, and the same way to update it. |
+| `src/update/publisher.rs` | Authenticate the complete checksum file before choosing an installer. |
 | `src/widgets.rs` | Pieces of the window that show or change one thing. |
 | `src/window.rs` | Desktop application state and the eframe event loop. |
 | `src/window/commands.rs` | Command dispatch, selection and keyboard handling. |
@@ -118,6 +125,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `src/window/keys.rs` | Keyboard shortcuts, Esc and zoom. |
 | `src/window/lifecycle.rs` | Desktop jobs. |
 | `src/window/preferences.rs` | Read and write the window preferences. |
+| `src/window/release.rs` | Build and publisher details shared by About and Updates. |
 | `src/window/review_regression.rs` | Regression tests for review, progress and queue state in the window. |
 | `src/window/shutdown.rs` | Close only after the writer acknowledges the final snapshot or the user opts out. |
 | `src/window/state.rs` | Queue, duplicate ownership and persistence of the download list. |

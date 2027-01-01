@@ -229,5 +229,85 @@ class SigningIntegration(unittest.TestCase):
                 )
 
 
+class UpgradeChecks(unittest.TestCase):
+    integration = PACKAGING.parent / "integration"
+
+    def test_stage_verify_then_commit(self):
+        source = (PACKAGING / "windows.nsi").read_text()
+        body = source.split('Section "Install"', 1)[1].split("SectionEnd")[0]
+        steps = [
+            "Call Recover",
+            'SetOutPath "$stage"',
+            'WriteUninstaller "$stage\\uninstall.exe"',
+            "Call CheckProgram",
+            "!insertmacro Payload Backup",
+            'FileOpen $0 "$stage\\pending" w',
+            "!insertmacro Payload Replace",
+            'Delete "$stage\\pending"',
+            "CreateShortcut",
+            "Exec ",
+        ]
+        offsets = [body.index(step) for step in steps]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertNotIn("DeleteProgram", body)
+        self.assertNotIn('Delete "$INSTDIR', body)
+        self.assertIn("!insertmacro Payload Restore", source)
+        self.assertIn("kernel32::MoveFileExW", source)
+        self.assertIn('StrCmp $5 "${BINARY_SHA256}"', source)
+        script = (PACKAGING / "windows.sh").read_text()
+        self.assertLess(script.index("bash packaging/sign.sh"),
+                        script.index("digest=$(sha256sum"))
+        self.assertIn('"-DBINARY_SHA256=$digest"', script)
+
+    def test_native_upgrade_gates(self):
+        workflow = PACKAGING.parent / ".github/workflows/release.yml"
+        release = workflow.read_text().split("\n  publish:")[0]
+        self.assertIn("integration/test-windows-upgrade.ps1", release)
+        self.assertIn("integration/test-linux-upgrade.sh", release)
+        self.assertIn("install_bundle out/*.dmg", release)
+        self.assertIn("windows-11-arm", release)
+        upgrade = (self.integration / "test-windows-upgrade.ps1").read_text()
+        for required in (
+            "Test-Rollback", "Assert-Preserved", "'/S /UPDATE'",
+            "Assert-Signed $setup", "Assert-Signed $exe",
+            "Assert-Signed $remove", "TimeStamperCertificate",
+            "GetCertHashString", "Get-PortableHash", "Win32_ProcessStartTrace",
+            "Uninstall-App", "$digests[$Arch]",
+        ):
+            self.assertIn(required, upgrade)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell")
+    def test_upgrade_refuses_non_disposable_hosts(self):
+        result = subprocess.run(
+            ["pwsh", "-NoProfile", "-File",
+             self.integration / "test-windows-upgrade.ps1",
+             "-Arch", "x64", "-Version", "1.0.0"],
+            text=True, capture_output=True, timeout=30, check=False,
+            env=dict(os.environ, RUNNER_ENVIRONMENT="self-hosted"),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("hosted Windows runner", result.stderr)
+
+    def test_modified_native_fixtures_are_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder) / "curl"
+            fake.write_text(
+                "#!/bin/sh\n"
+                'while test "$1" != -o; do shift; done\n'
+                'echo "modified" > "$2"\n'
+            )
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=f"{folder}:{os.environ['PATH']}")
+            for platform in ("linux-x64", "linux-arm64", "macos"):
+                result = subprocess.run(
+                    ["bash", self.integration / "previous-release.sh",
+                     platform, folder], env=env, text=True, check=False,
+                    capture_output=True, timeout=10,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Unexpected SHA-256", result.stderr)
+                self.assertFalse((Path(folder) / "version").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

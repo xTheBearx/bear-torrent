@@ -15,12 +15,17 @@ pub(super) struct Updates {
 }
 
 enum Stage {
-    Looking(Pending<Result<Option<Release>>>),
+    Looking(Lookup),
     Latest,
     Found(Release),
     Working(Work),
     Done(Version, Step),
     Failed(String),
+}
+
+struct Lookup {
+    job: Pending<Result<Option<Release>>>,
+    _keep: oneshot::Sender<()>,
 }
 
 struct Work {
@@ -31,9 +36,21 @@ struct Work {
     _keep: oneshot::Sender<()>,
 }
 
+impl Drop for Work {
+    fn drop(&mut self) {
+        // The dialog can also disappear on shutdown during the final sync.
+        self.progress.cancel();
+    }
+}
+
 impl Work {
+    fn checking_file(&self) -> bool {
+        let total = self.progress.total.load(Ordering::Relaxed);
+        total > 0 && self.progress.done.load(Ordering::Relaxed) >= total
+    }
+
     fn installing(&self) -> bool {
-        self.progress.installing.load(Ordering::Relaxed)
+        self.progress.installing()
     }
 }
 
@@ -46,7 +63,15 @@ pub(super) struct Wish {
 
 fn look(engine: &Engine, ctx: &egui::Context) -> Stage {
     let network = engine.network();
-    Stage::Looking(Pending::from_future(ctx, update::check(network)))
+    let (keep, cancel) = oneshot::channel();
+    let job = Pending::from_future(ctx, async move {
+        tokio::select! {
+            biased;
+            _ = cancel => anyhow::bail!("Cancelled."),
+            result = update::check(network) => result,
+        }
+    });
+    Stage::Looking(Lookup { job, _keep: keep })
 }
 
 fn reason(error: anyhow::Error) -> Stage {
@@ -63,19 +88,19 @@ fn found_text(release: &Release) -> Text {
     match &release.package {
         Some(_) => (
             title,
-            "It is downloaded from GitHub, checked and installed. Your \
-             settings and downloads are kept.",
+            "Publisher signature verified. Bear Torrent checks the download \
+             against the signed checksum before installing.",
             vec![
                 ("Download and install", true),
-                ("What is new", true),
+                ("Release notes", true),
                 ("Cancel", true),
             ],
         ),
         None => (
             title,
-            "This copy was not installed by a setup or a package, so \
-             download the new version yourself.",
-            vec![("Open download page", true), ("Cancel", true)],
+            "This copy needs a manual update. Open the release notes in \
+             your browser to find the downloads.",
+            vec![("Release notes", true), ("Cancel", true)],
         ),
     }
 }
@@ -89,8 +114,8 @@ fn done_text(version: Version, step: &Step) -> Text {
         ),
         Step::Close(_) => (
             format!("Bear Torrent {version} is ready."),
-            "Bear Torrent closes, installs it and opens again. Active \
-             downloads go on afterwards.",
+            "Download verified. Bear Torrent closes, installs the update \
+             and opens again. Active downloads resume afterwards.",
             vec![("Install and restart", true), ("Cancel", true)],
         ),
         Step::Drag => (
@@ -106,13 +131,18 @@ fn working_text(work: &Work) -> Text {
     let installing = work.installing();
     let title = if installing {
         format!("Installing Bear Torrent {version}…")
+    } else if work.checking_file() {
+        format!("Verifying Bear Torrent {version}…")
     } else {
         format!("Downloading Bear Torrent {version}…")
     };
     let text = if installing && cfg!(target_os = "linux") {
-        "Your system may ask for an administrator's password."
+        "Download verified. Your system may ask for an administrator \
+         password."
+    } else if installing {
+        "Download verified."
     } else {
-        ""
+        "The file must match the signed checksum."
     };
     (title, text, vec![("Cancel", !installing)])
 }
@@ -121,26 +151,22 @@ impl Stage {
     fn text(&self) -> Text {
         match self {
             Self::Looking(_) => (
-                "Looking for a newer version…".into(),
-                "",
+                "Checking for updates…".into(),
+                "Looking for a release on GitHub through your chosen network.",
                 vec![("Cancel", true)],
             ),
             Self::Latest => (
-                "This is the latest version.".into(),
+                "No newer release is available.".into(),
                 "",
-                vec![("Close", true)],
+                vec![("Close", true), ("Release notes", true)],
             ),
             Self::Found(release) => found_text(release),
             Self::Working(work) => working_text(work),
             Self::Done(version, step) => done_text(*version, step),
             Self::Failed(why) => (
-                why.clone(),
-                "",
-                vec![
-                    ("Try again", true),
-                    ("Open download page", true),
-                    ("Close", true),
-                ],
+                format!("Update failed. {why}"),
+                "Try again to check the release and its signature.",
+                vec![("Try again", true), ("Close", true)],
             ),
         }
     }
@@ -179,12 +205,14 @@ impl Updates {
 
     fn poll(&mut self, ctx: &egui::Context) {
         let next = match &self.stage {
-            Stage::Looking(job) => job.poll(ctx).map(|result| match result {
-                Ok(Ok(None)) => Stage::Latest,
-                Ok(Ok(Some(release))) => Stage::Found(release),
-                Ok(Err(error)) => reason(error),
-                Err(stopped) => Stage::Failed(stopped.into()),
-            }),
+            Stage::Looking(check) => {
+                check.job.poll(ctx).map(|result| match result {
+                    Ok(Ok(None)) => Stage::Latest,
+                    Ok(Ok(Some(release))) => Stage::Found(release),
+                    Ok(Err(error)) => reason(error),
+                    Err(stopped) => Stage::Failed(stopped.into()),
+                })
+            }
             Stage::Working(work) => {
                 work.job.poll(ctx).map(|result| match result {
                     Ok(Ok(step)) => Stage::Done(work.version, step),
@@ -211,11 +239,12 @@ impl Updates {
                 Wish::default()
             }
             (Stage::Found(release), 1) if release.package.is_some() => {
-                self.open_page();
-                Wish::default()
+                self.notes(release.version)
             }
-            (Stage::Found(_), 0) | (Stage::Failed(_), 1) => Wish {
-                close: self.open_page(),
+            (Stage::Found(release), 0) => self.notes(release.version),
+            (Stage::Latest, 1) => self.notes(Version::current()),
+            (Stage::Working(work), _) => Wish {
+                close: work.progress.cancel(),
                 ..Default::default()
             },
             (Stage::Failed(_), 0) => {
@@ -227,12 +256,11 @@ impl Updates {
         }
     }
 
-    fn open_page(&mut self) -> bool {
-        let opened = open_page(update::PAGE);
-        if !opened {
+    fn notes(&mut self, version: Version) -> Wish {
+        if !open_page(&release::notes(version)) {
             self.stage = Stage::Failed("Could not open your browser.".into());
         }
-        opened
+        Wish::default()
     }
 
     fn words(&self, ui: &mut egui::Ui, title: &str, text: &str) {
@@ -244,8 +272,10 @@ impl Updates {
         if let Stage::Working(work) = &self.stage {
             work_progress(ui, work);
         }
-        let version = Version::current();
-        ui.weak(format!("You have Bear Torrent {version}."));
+        ui.weak(format!("Running {}", release::build()));
+        if !matches!(self.stage, Stage::Working(_) | Stage::Looking(_)) {
+            release::details(ui);
+        }
     }
 
     /// Returns the button that was chosen, and whether to stay open.
@@ -254,22 +284,21 @@ impl Updates {
         let mut clicked = None;
         let dismissed = dialog(ctx, "Updates", 400., |ui| {
             self.words(ui, &title, text);
-            ui.add_space(6.);
+            ui.add_space(GAP);
             let why = "An installation cannot be stopped.";
             clicked = dialog_buttons_why(ui, &buttons, why);
             if clicked.is_none() && buttons[0].1 && enter(ui, None) {
                 clicked = Some(0);
             }
         });
-        // A click beside the dialog must not end a download, and nothing
-        // ends an installation.
-        let open = match &self.stage {
-            Stage::Working(work) => {
-                work.installing() || dismissed != Some(Dismiss::Asked)
+        // Only explicit dismissal takes the same path as the Cancel button.
+        if matches!(self.stage, Stage::Working(_)) {
+            if dismissed == Some(Dismiss::Asked) {
+                clicked = Some(0);
             }
-            _ => dismissed.is_none(),
-        };
-        (clicked, open)
+            return (clicked, true);
+        }
+        (clicked, dismissed.is_none())
     }
 
     pub(super) fn show(&mut self, ctx: &egui::Context) -> Wish {
@@ -302,15 +331,19 @@ fn take_over(step: &Step, ctx: &egui::Context) -> Wish {
 fn work_progress(ui: &mut egui::Ui, work: &Work) {
     let done = work.progress.done.load(Ordering::Relaxed);
     let total = work.progress.total.load(Ordering::Relaxed);
-    let wide = egui::vec2(ui.available_width(), 6.);
-    let (bar, _) = ui.allocate_exact_size(wide, egui::Sense::hover());
-    let part = done as f32 / total as f32;
-    progress(ui, bar, part, colors(ui).accent);
-    if total > 0 {
-        ui.label(format!("{} of {}", size(done), size(total)));
-    } else {
-        ui.label("Connecting…");
+    if total == 0 {
+        if done == 0 {
+            ui.label("Connecting…");
+        } else {
+            ui.label(format!("{} downloaded", size(done)));
+        }
+        return;
     }
+    let wide = egui::vec2(ui.available_width(), GAP);
+    let (bar, _) = ui.allocate_exact_size(wide, egui::Sense::hover());
+    let part = done.min(total) as f32 / total as f32;
+    progress(ui, bar, part, colors(ui).accent);
+    ui.label(format!("{} of {}", size(done), size(total)));
 }
 
 /// Beside the settings. Only updates are kept in it.

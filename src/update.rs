@@ -3,6 +3,7 @@
 
 mod fetch;
 mod install;
+mod publisher;
 
 pub use install::{start_successor, succeed, Step, Successor};
 
@@ -14,7 +15,7 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicU64, AtomicU8, Ordering::Relaxed},
         Arc,
     },
 };
@@ -76,8 +77,42 @@ pub struct Progress {
     pub done: AtomicU64,
     /// 0 until it is known.
     pub total: AtomicU64,
-    /// The file is complete, and the system is changing the program.
-    pub installing: AtomicBool,
+    phase: AtomicU8,
+}
+
+impl Progress {
+    const DOWNLOADING: u8 = 0;
+    const CANCELLED: u8 = 1;
+    const INSTALLING: u8 = 2;
+
+    pub fn installing(&self) -> bool {
+        self.phase.load(Relaxed) == Self::INSTALLING
+    }
+
+    /// Exactly one of Cancel and the installer can claim the completed file.
+    /// The phase is the entire decision, independent of byte counters.
+    pub fn cancel(&self) -> bool {
+        self.phase
+            .compare_exchange(
+                Self::DOWNLOADING,
+                Self::CANCELLED,
+                Relaxed,
+                Relaxed,
+            )
+            .is_ok()
+    }
+
+    pub(crate) fn begin_install(&self) -> Result<()> {
+        self.phase
+            .compare_exchange(
+                Self::DOWNLOADING,
+                Self::INSTALLING,
+                Relaxed,
+                Relaxed,
+            )
+            .map(|_| ())
+            .map_err(|_| anyhow::anyhow!("Cancelled."))
+    }
 }
 
 fn parse_hash(hex: &str) -> Option<[u8; 32]> {
@@ -127,8 +162,11 @@ pub async fn check(
         Some(kind) => {
             let url = format!("{FILES}/v{version}/SHA256SUMS");
             let sums = web.read(&url).await?;
-            let sums = String::from_utf8_lossy(&sums);
-            Some(package(&sums, version, kind)?)
+            let sig = web.read(&format!("{url}.sig")).await?;
+            let verified = publisher::checked(&sums, &sig, version).context(
+                "Could not verify the update publisher or file list.",
+            )?;
+            Some(package(verified, version, kind)?)
         }
     };
     Ok(Some(Release { version, package }))
@@ -169,7 +207,7 @@ impl Job {
             _ = cancel => anyhow::bail!("Cancelled."),
             file = self.download(&package) => file?,
         };
-        self.progress.installing.store(true, Relaxed);
+        self.progress.begin_install()?;
         let version = self.release.version;
         let install = move || package.kind.install(version, &file);
         tokio::task::spawn_blocking(install).await?
