@@ -45,6 +45,7 @@ impl Client {
     /// Take over what was saved.
     pub fn restore(&mut self, saved: Saved, ctx: &egui::Context) {
         self.limits = saved.limits;
+        self.kept.choice = Some(saved.choice.clone());
         self.choice = saved.choice;
         self.look.theme = saved.theme;
         self.seed = saved.seed;
@@ -53,9 +54,21 @@ impl Client {
         ctx.set_zoom_factor(saved.zoom);
     }
 
+    /// A changed network choice must survive a crash, so write it at once.
+    pub(super) fn keep_choice(&mut self, frame: &mut eframe::Frame) {
+        if self.kept.choice.as_ref() == Some(&self.choice) {
+            return;
+        }
+        if let Some(storage) = frame.storage_mut() {
+            self.save_settings(storage);
+            storage.flush();
+            self.kept.choice = Some(self.choice.clone());
+        }
+    }
+
     pub(super) fn save_settings(&mut self, storage: &mut dyn eframe::Storage) {
-        if let Some(folder) =
-            self.folder.to_str().filter(|value| !value.is_empty())
+        let chosen = self.kept.away.as_ref().unwrap_or(&self.folder);
+        if let Some(folder) = chosen.to_str().filter(|value| !value.is_empty())
         {
             storage.set_string("folder", folder.into());
         }

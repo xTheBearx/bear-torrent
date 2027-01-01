@@ -6,6 +6,7 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
+use unicode_normalization::UnicodeNormalization;
 
 /// A refusal remains recognizable even if presentation text or error context
 /// changes.
@@ -103,11 +104,18 @@ fn check_windows_name(name: &str, shown: &str) -> Result<()> {
 fn path_key(parts: &[String], windows: bool) -> String {
     let path = parts.join("/");
     // Windows and macOS would save A.txt and a.txt to the same file.
-    if windows || cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") {
+        mac_key(&path)
+    } else if windows {
         path.to_lowercase()
     } else {
         path
     }
+}
+
+/// macOS also takes a letter with its accent and the two apart as one name.
+fn mac_key(path: &str) -> String {
+    path.nfd().collect::<String>().to_lowercase()
 }
 
 fn check_parts(parts: &[String], windows: bool) -> Result<()> {
@@ -295,6 +303,17 @@ const PROGRAMS: &[&str] = &[
     "potm",
     "ppam",
     "ppsm",
+    "xlsb",
+    "xla",
+    "sldm",
+    // The older formats can hold macros without saying so.
+    "doc",
+    "dot",
+    "xls",
+    "xlt",
+    "ppt",
+    "pot",
+    "pps",
     // Linux and macOS
     "sh",
     "bash",
@@ -357,130 +376,4 @@ pub fn is_marked(file: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    fn paths(list: &[&str]) -> Vec<Vec<String>> {
-        list.iter()
-            .map(|p| p.split('/').map(String::from).collect())
-            .collect()
-    }
-
-    #[test]
-    fn ordinary_names_are_accepted() {
-        let good = paths(&[
-            "Show/S01E01 [1080p] (2020).mkv",
-            "Show/.nfo/été 日本語 👩‍👩‍👧.txt",
-            "Show/a…b & c's, 100%.txt",
-            "Show/console.log",
-            "Show/com10.txt",
-        ]);
-        check_paths(&good, true).unwrap();
-        check_paths(&good, false).unwrap();
-        // Fine on Linux, but not on Windows.
-        check_paths(&paths(&["Who? What: A Story"]), false).unwrap();
-        let cases = check_paths(&paths(&["a.txt", "A.txt"]), false);
-        assert_eq!(cases.is_ok(), !cfg!(target_os = "macos"));
-    }
-
-    #[test]
-    fn dangerous_names_are_blocked() {
-        let long = "x".repeat(256);
-        for bad in [
-            "..",
-            ".",
-            "",
-            "a/../b",
-            "a//b",
-            ".bashrc",
-            ".config/autostart/x.desktop",
-            "photo\u{202e}gpj.exe",
-            "a\nb",
-            "a\0b",
-            "a\\b",
-            &long,
-        ] {
-            let error = check_paths(&paths(&[bad]), false).unwrap_err();
-            assert!(error.is::<Blocked>(), "{error}");
-            assert!(!error.to_string().chars().any(deceptive));
-        }
-    }
-
-    #[test]
-    fn windows_device_names_are_blocked() {
-        for bad in [
-            "C:evil.exe",
-            "a.txt:hidden",
-            "CON",
-            "nul.txt",
-            "Aux .log",
-            "com1",
-            "LPT².x",
-            "a.",
-            "a ",
-            "a?",
-            "x.{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
-        ] {
-            assert!(check_paths(&paths(&["ok", bad]), true).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn path_collisions_and_excess_file_counts_are_blocked() {
-        assert!(check_paths(&paths(&["r/A", "r/a"]), true).is_err());
-        assert!(check_paths(&paths(&["r/a/b", "r/a"]), false).is_err());
-        assert!(
-            check_paths(&vec![vec!["a".into()]; MAX_FILES + 1], false).is_err()
-        );
-    }
-
-    #[test]
-    fn existing_files_are_protected() {
-        let dir = tempfile::tempdir().unwrap();
-        let at = |p: &str| dir.path().join(p);
-        fs::write(at("part"), [0; 10]).unwrap();
-        fs::create_dir(at("folder")).unwrap();
-        let mut folders = HashSet::new();
-        let mut check = |p: &str, len| {
-            check_disk(dir.path(), Path::new(p), len, &mut folders)
-        };
-        assert!(check("part", 10).unwrap().is_some());
-        assert!(check("new/file", 10).unwrap().is_none());
-        assert!(check("part", 9).is_err(), "larger than the torrent's file");
-        assert!(check("folder", 10).is_err());
-        assert!(check("part/x", 10).is_err());
-        assert!(check("part/y", 10).is_err());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::symlink;
-            symlink(at("part"), at("link")).unwrap();
-            symlink("/etc", at("away")).unwrap();
-            symlink("/nowhere", at("dangling")).unwrap();
-            for bad in ["link", "away/x", "away/sub/x", "dangling"] {
-                assert!(check(bad, 100).is_err(), "{bad}");
-            }
-        }
-    }
-
-    #[test]
-    fn programs_are_recognised() {
-        assert_eq!(risk("Setup.EXE"), Some(Risk::Program));
-        assert_eq!(risk("run.sh"), Some(Risk::Program));
-        assert_eq!(risk("movie.mp4.exe"), Some(Risk::Disguised));
-        assert_eq!(risk("movie.mp4 .scr"), Some(Risk::Disguised));
-        assert_eq!(
-            risk("movie                    .exe"),
-            Some(Risk::Disguised)
-        );
-        for fine in ["movie.mp4", "linux.iso", "README", "exe", "v1.2.tar.gz"] {
-            assert_eq!(risk(fine), None, "{fine}");
-        }
-    }
-
-    #[test]
-    fn shown_text_is_one_safe_line() {
-        assert_eq!(clean("a\n\n b\u{202e}c"), "a bc");
-        assert_eq!(clean(&"x".repeat(5000)).chars().count(), 301);
-    }
-}
+mod tests;

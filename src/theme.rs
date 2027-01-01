@@ -192,6 +192,8 @@ pub fn install(ctx: &egui::Context) {
         list.splice(1..1, ["Hack", "jetbrains"].map(String::from));
     }
     ctx.set_fonts(fonts);
+    // The window has its own zoom keys: over help they change only the text.
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
     for (theme, p) in [(Theme::Dark, &DARK), (Theme::Light, &LIGHT)] {
         ctx.style_mut_of(theme, |style| apply(style, p));
     }
@@ -218,6 +220,8 @@ fn apply(style: &mut egui::Style, p: &Palette) {
         bar_outer_margin: 0.,
         ..egui::style::ScrollStyle::solid()
     };
+    // Menus, dialogs and tooltips are there at once.
+    style.animation_time = 0.;
     style.interaction.selectable_labels = false;
     style.interaction.tooltip_delay = 0.5;
 
@@ -237,7 +241,8 @@ fn apply_colors(v: &mut egui::Visuals, p: &Palette) {
     v.weak_text_color = Some(p.muted);
     v.selection.bg_fill = p.selection;
     v.selection.stroke = Stroke::new(LINE, p.on_selection);
-    v.disabled_alpha = 0.4;
+    // What cannot be used takes `disabled`, and is not faded.
+    v.disabled_alpha = 1.;
     apply_widgets(&mut v.widgets, p);
 }
 

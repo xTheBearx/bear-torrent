@@ -29,7 +29,9 @@ use std::{
 
 mod commands;
 mod dialogs;
+mod form_commands;
 mod help;
+mod keys;
 mod lifecycle;
 mod preferences;
 #[cfg(test)]
@@ -74,7 +76,7 @@ pub struct Client {
     table: Table,
     store: Option<Store>,
     data_directory: Option<PathBuf>,
-    restore_warning: Option<String>,
+    kept: Kept,
     startup: Option<Pending<Startup>>,
     picker: Option<(Pick, Pending<Option<PathBuf>>)>,
     opening: Option<Pending<bool>>,
@@ -101,6 +103,17 @@ pub struct Client {
     look: Look,
 }
 
+/// What is remembered about what was saved.
+#[derive(Default)]
+struct Kept {
+    /// Said while some of the list could not be restored.
+    warning: Option<String>,
+    /// The chosen folder, while it is not there.
+    away: Option<PathBuf>,
+    /// The network choice last written to disk.
+    choice: Option<Choice>,
+}
+
 /// The theme and the size of the window's contents.
 struct Look {
     theme: ThemePreference,
@@ -120,6 +133,8 @@ impl Default for Look {
 struct Wants {
     link: bool,
     filter: bool,
+    /// What had the keyboard at the end of the last frame.
+    had: Option<egui::Id>,
 }
 
 impl Wants {
@@ -128,6 +143,7 @@ impl Wants {
         Self {
             link: true,
             filter: false,
+            had: None,
         }
     }
 }
@@ -161,7 +177,7 @@ impl Client {
             forward: None,
             items: Vec::new(),
             data_directory: None,
-            restore_warning: None,
+            kept: Default::default(),
             startup: None,
             picker: None,
             opening: None,
@@ -236,8 +252,9 @@ impl eframe::App for Client {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.window(ui);
+        self.keep_choice(frame);
         self.look.zoom = ui.ctx().zoom_factor();
     }
 

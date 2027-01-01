@@ -40,7 +40,7 @@ version = "9.1.0"
 repository = "https://github.com/ikatson/rqbit"
 library_tests = true
 published_sha256 = "13ba33454b5243561d9c56938bff92b76d65f8f024eee38cda98a51cee8be3da"
-sha256 = "fdc0987f3db8ca9d2c3e3951746f3c18e5cc902a4a79280a6d1545054fca71f4"
+sha256 = "2345420e4fd267c744d8f551b021861a3d016bf56376ec66d22cf2565025b86d"
 
 [librqbit-utp]
 version = "0.7.0"

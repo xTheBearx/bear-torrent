@@ -31,6 +31,8 @@ pub struct Job {
     pub seed: bool,
     /// The files to leave out, if the user has already accepted the review.
     pub accepted: Option<HashSet<usize>>,
+    /// Data was saved before. If none of it is there, stop and say so.
+    pub expect_files: bool,
     /// For tests: a known peer.
     pub peer: Option<std::net::SocketAddr>,
 }

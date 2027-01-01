@@ -4,6 +4,19 @@ use super::line;
 use crate::theme::{colors, OUTCOME};
 use eframe::egui::{self, Color32, Response, RichText, Stroke, Ui};
 
+/// Words in `disabled` when it cannot be used.
+pub fn button(
+    ui: &mut Ui,
+    enabled: bool,
+    text: impl Into<RichText>,
+) -> Response {
+    let mut text = text.into();
+    if !enabled {
+        text = text.color(colors(ui).disabled);
+    }
+    ui.add_enabled(enabled, egui::Button::new(text))
+}
+
 /// The one button in a bar that goes on with the work.
 pub fn main_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
     let accent = colors(ui).accent;
@@ -13,7 +26,7 @@ pub fn main_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
             state.fg_stroke.color = accent;
             state.bg_stroke.color = accent;
         }
-        ui.add_enabled(enabled, egui::Button::new(text))
+        button(ui, enabled, text)
     })
     .inner
 }
@@ -27,7 +40,7 @@ pub fn tool(ui: &mut Ui, enabled: bool, text: impl Into<RichText>) -> Response {
         w.inactive.weak_bg_fill = Color32::TRANSPARENT;
         w.inactive.bg_stroke = Stroke::NONE;
         w.hovered.weak_bg_fill = p.hover;
-        ui.add_enabled(enabled, egui::Button::new(text.into()))
+        button(ui, enabled, text)
     })
     .inner
 }
@@ -61,7 +74,9 @@ fn running_button(ui: &mut Ui, now: f64, running: &str) {
     ui.ctx().request_repaint_after_secs(0.11);
     // The half circle turns.
     let turn = ["◐", "◓", "◑", "◒"][(now / 0.11) as usize % 4];
-    ui.add_enabled(false, egui::Button::new(format!("{turn} {running}")));
+    let text = RichText::new(format!("{turn} {running}"));
+    let muted = colors(ui).muted;
+    ui.add_enabled(false, egui::Button::new(text.color(muted)));
 }
 
 pub fn work_button(
@@ -86,7 +101,7 @@ pub fn work_button(
         }
         _ => {
             *work = Work::Idle;
-            return ui.add_enabled(enabled, egui::Button::new(idle)).clicked();
+            return button(ui, enabled, idle).clicked();
         }
     }
     false

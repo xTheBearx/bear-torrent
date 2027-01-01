@@ -149,3 +149,50 @@ fn review_prioritizes_conflicts_without_renumbering_selected_files() {
     assert_eq!(ids(&checked), [7, 2, 16]);
     assert_eq!(checked.choice(&skip), initial.choice(&skip));
 }
+
+fn restored_job(folder: PathBuf) -> Job {
+    Job {
+        input: String::new(),
+        folder,
+        seed: false,
+        accepted: Some(HashSet::new()),
+        expect_files: true,
+        peer: None,
+    }
+}
+
+fn one_file() -> Listing {
+    Listing {
+        torrent: Arc::new(Torrent {
+            hash: String::new(),
+            bytes: Vec::new(),
+        }),
+        title: String::new(),
+        files: Arc::new(vec![wanted(0, "set/a", 1)]),
+    }
+}
+
+#[tokio::test]
+async fn saved_data_that_is_gone_is_not_downloaded_again_unasked() {
+    use crate::engine::Limits;
+    use crate::network::Choice as Allow;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::new(Limits::default(), Allow::Any, true);
+    let mut job = restored_job(dir.path().join("gone"));
+    let listing = one_file();
+    let (_keep, mut rx) = mpsc::unbounded_channel();
+    let tx = watch::channel(Progress::default()).0;
+    let mut inspection = Inspection {
+        engine: &engine,
+        job: &mut job,
+        paused: false,
+        rx: &mut rx,
+        tx: &tx,
+    };
+    let refused = inspection.approve(&listing).await.err().unwrap();
+    assert!(refused.is::<FilesMissing>());
+    // With the file back it goes on.
+    fs::create_dir_all(dir.path().join("gone/set")).unwrap();
+    fs::write(dir.path().join("gone/set/a"), b"a").unwrap();
+    assert!(inspection.approve(&listing).await.unwrap().is_some());
+}

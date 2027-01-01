@@ -17,6 +17,7 @@ fn job(
         folder: folder.into(),
         seed,
         accepted: None,
+        expect_files: false,
         peer: Some(peer),
     }
 }

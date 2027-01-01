@@ -226,6 +226,7 @@ impl Files {
                 folder: saved.folder.clone(),
                 seed: saved.seed,
                 accepted: None,
+                expect_files: false,
                 peer: None,
             },
             skipped: saved.skipped.iter().copied().collect(),
@@ -277,6 +278,9 @@ impl Item {
     ) {
         self.observe();
         self.job.accepted = self.begun.then(|| self.skipped.clone());
+        // Trying again after that is the user's word to download it anew.
+        self.job.expect_files = self.task.is_none()
+            && self.saved.as_ref().is_some_and(|s| s.bytes > 0);
         self.task = Some(transfer::start_cached(
             engine,
             self.job.clone(),
@@ -403,6 +407,7 @@ impl Item {
             folder: std::env::temp_dir(),
             seed: false,
             accepted: None,
+            expect_files: false,
             peer: None,
         };
         let mut item = Self::new(id, job);

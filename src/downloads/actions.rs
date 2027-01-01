@@ -16,7 +16,7 @@ pub enum Ask {
 }
 
 pub fn can_pause(p: &Progress) -> bool {
-    p.phase() == Phase::Active && p.ready()
+    p.phase() == Phase::Active && p.pausable()
 }
 
 /// What can be done now with these downloads, and else why not.

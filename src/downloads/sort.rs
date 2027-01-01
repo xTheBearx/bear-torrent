@@ -9,7 +9,7 @@ use crate::transfer::Progress;
 use std::cmp::{Ordering, Reverse};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Column {
+pub enum Column {
     Name,
     Size,
     Done,

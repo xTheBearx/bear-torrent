@@ -26,8 +26,8 @@ VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey FileDescription "${NAME} Setup"
 VIAddVersionKey LegalCopyright "GNU General Public License, version 3"
 
-!define MUI_ICON "..\assets\bear-torrent.ico"
-!define MUI_UNICON "..\assets\bear-torrent.ico"
+!define MUI_ICON "bear-torrent.ico"
+!define MUI_UNICON "bear-torrent.ico"
 !define MUI_WELCOMEPAGE_TEXT "This installs ${NAME} ${VERSION} for your account. Close ${NAME} if it is open.$\r$\n$\r$\nChoose Install to continue."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\bear-torrent.exe"
 !define MUI_FINISHPAGE_LINK "Choose ${NAME} for magnet links and .torrent files"
@@ -110,8 +110,11 @@ Section "Install"
   !insertmacro DeleteProgram
   SetOutPath "$INSTDIR"
   File "/oname=bear-torrent.exe" "${BINARY}"
-  File "..\assets\bear-torrent.png"
+  File "bear-torrent.png"
   File "/oname=LICENSE.txt" "..\LICENSE"
+  File "..\THIRD-PARTY.txt"
+  File "..\assets\fonts\OFL-Inter.txt"
+  File "..\assets\fonts\OFL-JetBrainsMonoNL.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\bear-torrent.exe"
 
@@ -165,6 +168,9 @@ Section "Uninstall"
   !insertmacro DeleteProgram
   Delete "$INSTDIR\bear-torrent.png"
   Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\THIRD-PARTY.txt"
+  Delete "$INSTDIR\OFL-Inter.txt"
+  Delete "$INSTDIR\OFL-JetBrainsMonoNL.txt"
   ; Interactive and /S uninstalls run from a temporary copy. Windows on ARM
   ; can keep the original launcher locked briefly after it has exited.
   ; With _?= the calling script cleans up the in-place uninstaller instead.

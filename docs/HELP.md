@@ -50,9 +50,12 @@ by default.
 
 ## Your downloads
 
-- Click a column title to sort. Type in **Filter** to show only some.
-- `Ctrl` or `Shift` with a click selects several. **Pause** skips downloads
-  that are still checking their files.
+- Click a column title to sort, or choose **View**, **Sort by name** and the
+  like. Type in **Filter** to show only some; `Esc` empties it.
+- With `Tab` you can reach a column title, or the edge of a column, which the
+  arrow keys move.
+- `Ctrl` or `Shift` with a click selects several. **Pause** also works while a
+  download waits for the VPN or checks its files.
 - **Remove from list** keeps the files on your computer.
 - Right-click a download for what can be done with it.
 - The list is kept. Next time, files are checked and downloads go on.
@@ -86,7 +89,8 @@ If Firefox keeps opening another app, go to its **Settings**, **General**,
 Bear Torrent does **not** scan for malware. A file that matches its torrent can
 still be harmful: look through the list and scan files you do not know.
 
-- Files that can run code are listed first, with a warning for disguised ones.
+- Files that can run code, older Office documents among them, are listed
+  first, with a warning for disguised ones.
 - Nothing is written outside the folder you chose.
 - Files already there are replaced only after you agree.
 - Nothing downloaded is opened by itself.
@@ -102,6 +106,9 @@ and kinds of error, never names, paths, links or addresses. The folder also
 holds your settings and list, so share only the lines that matter.
 
 - **No peers for a long time:** nobody may be sharing the torrent now.
+- **The downloaded files are no longer in the folder:** connect the drive or
+  put them back, then choose **Try again**. It downloads them anew if they are
+  still not there.
 - **A download is missing after a restart:** check that its drive is connected,
   then open Bear Torrent again.
 - **The list cannot be saved:** it is tried again while the app is open.

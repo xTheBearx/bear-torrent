@@ -1,0 +1,37 @@
+name: Report a problem
+description: Something in Bear Torrent does not work as expected.
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Leave out torrent names, magnet links, file paths and IP addresses.
+  - type: textarea
+    attributes:
+      label: What you did
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What happened
+      description: >
+        Help → Open diagnostics folder has diagnostics.log. Copy only the
+        relevant lines.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Version
+      description: Shown at the bottom right of the window.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: System
+      description: For example Windows 11 x64 or Fedora 43 ARM64.
+    validations:
+      required: true

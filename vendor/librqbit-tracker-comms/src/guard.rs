@@ -103,7 +103,10 @@ pub async fn get(
     for _ in 0..=MAX_REDIRECTS {
         let mut addrs = resolve(&url).await?;
         let local = check(&checked, &addrs)?;
+        // Bear Torrent patch: a proxy would look the name up again, past the
+        // check, and would not use the chosen connection.
         let mut client = reqwest::Client::builder()
+            .no_proxy()
             .user_agent(concat!("rqbit/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .timeout(TIMEOUT);

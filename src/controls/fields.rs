@@ -16,7 +16,7 @@ pub fn field(ui: &mut Ui, edit: egui::TextEdit<'_>, id: egui::Id) -> Response {
     let frame = Frame::new()
         .fill(p.panel)
         .stroke(line(if focused { p.accent } else { p.border }))
-        .inner_margin(Margin::symmetric(5, 3));
+        .inner_margin(Margin::same(3));
     ui.add(edit.id(id).frame(frame).min_size(egui::vec2(0., FIELD)))
 }
 
@@ -125,16 +125,34 @@ fn slide_time(since: Option<f64>, less: bool) -> f32 {
     }
 }
 
+/// Where the pill is between `from` and `to`, fast at first and slowing down.
+fn eased(from: f32, to: f32, part: f32) -> f32 {
+    let left = 1. - part.clamp(0., 1.);
+    to + (from - to) * left * left * left
+}
+
+/// The pill's ends now, on the way from where the last choice found it.
+fn pill_ends(ui: &Ui, id: egui::Id, part: Rect) -> (f32, f32) {
+    let now = ui.input(|i| i.time);
+    let chosen = ui.data(|d| d.get_temp::<(f64, f32, f32)>(id));
+    let time = slide_time(chosen.map(|c| now - c.0), crate::motion::less());
+    let Some((since, left, right)) = chosen.filter(|_| time > 0.) else {
+        return (part.left(), part.right());
+    };
+    let done = ((now - since) as f32 / time).min(1.);
+    if done < 1. {
+        ui.ctx().request_repaint();
+    }
+    (
+        eased(left, part.left(), done),
+        eased(right, part.right(), done),
+    )
+}
+
 fn paint_track(ui: &Ui, group: &Response, part: Rect) {
-    let id = group.id;
     let p = colors(ui);
     let rect = group.rect;
-    let now = ui.input(|i| i.time);
-    let chosen = ui.data(|d| d.get_temp::<f64>(id));
-    let time = slide_time(chosen.map(|t| now - t), crate::motion::less());
-    let slide =
-        |name, to| ui.ctx().animate_value_with_time(id.with(name), to, time);
-    let (x0, x1) = (slide("left", part.left()), slide("right", part.right()));
+    let (x0, x1) = pill_ends(ui, group.id, part);
     let painter = ui.painter();
     painter.rect(rect, 3., p.window, line(p.border), StrokeKind::Inside);
     let pill = Rect::from_x_y_ranges(x0..=x1, part.y_range());
@@ -193,7 +211,8 @@ pub fn options<T: Copy + PartialEq>(
     let now = ui.input(|i| i.time);
     if at != before {
         *value = all[at].0;
-        ui.data_mut(|d| d.insert_temp(id, now));
+        let from = (now, parts[before].left(), parts[before].right());
+        ui.data_mut(|d| d.insert_temp(id, from));
     }
     paint_track(ui, &group, parts[at]);
     let choices = all.iter().map(|&(_, text)| text).zip(parts);
@@ -268,7 +287,7 @@ fn list_rows<T: Clone + PartialEq>(
     name: &impl Fn(&T) -> String,
 ) {
     for option in all {
-        if menu_row(ui, true, option == value, [&name(option), ""]) {
+        if menu_row(ui, option == value, [&name(option), ""]) {
             *value = option.clone();
         }
     }
@@ -308,6 +327,13 @@ pub fn drop_down<T: Clone + PartialEq>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pill_slows_down() {
+        let at = |part| eased(0., 100., part);
+        assert_eq!((at(0.), at(1.)), (0., 100.));
+        assert!(at(0.5) > 80.);
+    }
 
     #[test]
     fn the_pill_slides_only_after_a_choice_and_if_motion_is_wanted() {

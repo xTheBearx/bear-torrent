@@ -2,18 +2,20 @@
 
 use super::{
     presentation::{part, percent, row_speed, state, state_color},
-    title, Ask, Column, Direction, Offers, Table,
+    title, Ask, Column, Offers, Table,
 };
 use crate::{
-    controls::{by_keyboard, menu_body, menu_row, table_title, Columns},
+    controls::{by_keyboard, menu_body, menu_command, Columns},
     list::Item,
-    theme::{
-        colors, BODY, DOWNLOAD_ROW, LINE, MARK_LINE, SCROLL_BAR, TABLE_HEADER,
-    },
+    theme::{colors, DOWNLOAD_ROW, LINE, MARK_LINE, SCROLL_BAR, TABLE_HEADER},
     transfer::Progress,
-    widgets::size,
+    widgets::{shorten, size},
 };
 use eframe::egui::{self, Color32, Key, Rect, RichText, Sense, Stroke, Ui};
+
+mod header;
+
+use header::remove_button;
 
 const COLUMNS: [(Column, &str); 5] = [
     (Column::Name, "Name"),
@@ -60,30 +62,56 @@ impl Layout {
         ui: &Ui,
         columns: &Columns,
         progress: &Progress,
-        selected: bool,
+        (selected, over): (bool, bool),
     ) {
         let p = colors(ui);
-        let shade = |color| if selected { p.on_selection } else { color };
         for (place, column) in self.shown.iter().enumerate() {
-            let (text, color) = match COLUMNS[*column].0 {
-                Column::Name => (title(progress).to_owned(), p.name),
-                Column::Size if progress.total > 0 => {
-                    (size(progress.total), p.text)
-                }
-                Column::Size => (String::new(), p.text),
-                Column::State => {
-                    (state(progress), state_color(ui, progress.phase()))
-                }
-                Column::Speed => (speed_text(progress), p.text),
-                Column::Done => {
-                    paint_done(ui, columns.0[place], progress, selected);
-                    continue;
-                }
-            };
-            let text = cell_text(place, text);
-            columns.text(ui, place, text, shade(color));
+            let cell = columns.0[place];
+            let kind = COLUMNS[*column].0;
+            if kind == Column::Done {
+                paint_done(ui, cell, progress, selected);
+                continue;
+            }
+            let (text, color) = words_of(ui, kind, cell, (progress, over));
+            let color = if selected { p.on_selection } else { color };
+            columns.text(ui, place, cell_text(place, text), color);
         }
     }
+}
+
+/// What a column says in words, and in which color.
+fn words_of(
+    ui: &Ui,
+    kind: Column,
+    cell: Rect,
+    (progress, over): (&Progress, bool),
+) -> (String, Color32) {
+    let p = colors(ui);
+    // Muted and colored words are hard to read on the hover color.
+    let quiet = |color| if over { p.text } else { color };
+    match kind {
+        Column::Name => {
+            let room = cell.width() - 16.;
+            (fitted(ui, title(progress), room), p.name)
+        }
+        Column::Size if progress.total > 0 => (size(progress.total), p.text),
+        Column::Size => ("unknown".into(), quiet(p.muted)),
+        Column::State => {
+            let color = state_color(ui, progress.phase());
+            (state(progress), quiet(color))
+        }
+        Column::Speed => (speed_text(progress), p.text),
+        Column::Done => (String::new(), p.text),
+    }
+}
+
+/// Cut in the middle when too long, so that the end stays in sight.
+fn fitted(ui: &Ui, name: &str, room: f32) -> String {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let letter =
+        ui.painter()
+            .layout_no_wrap("0".into(), font, Color32::PLACEHOLDER);
+    shorten(name, (room / letter.size().x).max(12.) as usize)
 }
 
 fn cell_text(place: usize, text: String) -> RichText {
@@ -119,25 +147,6 @@ fn paint_done(ui: &Ui, cell: Rect, progress: &Progress, selected: bool) {
     };
     let color = if selected { p.on_selection } else { p.text };
     Columns(vec![words]).text(ui, 0, percent(progress).into(), color);
-}
-
-fn remove_button(ui: &mut Ui, id: u64, rect: Rect, color: Color32) -> bool {
-    let p = colors(ui);
-    let close =
-        ui.interact(rect, ui.scope_id().with(("remove", id)), Sense::CLICK);
-    if close.hovered() {
-        let line = Stroke::new(LINE, p.button_border);
-        let inside = egui::StrokeKind::Inside;
-        ui.painter().rect(close.rect, 2., p.button, line, inside);
-    }
-    let color = if close.hovered() { p.text } else { color };
-    let font = egui::FontId::proportional(BODY);
-    let middle = egui::Align2::CENTER_CENTER;
-    ui.painter()
-        .text(close.rect.center(), middle, "✕", font, color);
-    close
-        .on_hover_text("Take it off the list. The files are kept. (Delete)")
-        .clicked()
 }
 
 fn empty_message(ui: &mut Ui, empty: bool) {
@@ -217,50 +226,6 @@ impl Table {
         }
     }
 
-    fn header(&mut self, ui: &mut Ui, columns: &Columns, shown: &[usize]) {
-        for (place, column) in shown.iter().enumerate() {
-            let (kind, name) = COLUMNS[*column];
-            let cell = columns.0[place];
-            let title = ui.interact(
-                cell,
-                ui.scope_id().with(("title", column)),
-                Sense::CLICK,
-            );
-            let sorted = self.sort.filter(|(c, _)| *c == kind);
-            if title.clicked() {
-                self.cycle_sort(kind);
-            }
-            let text = match sorted {
-                None => name.into(),
-                Some((_, Direction::Ascending)) => format!("{name} ▴"),
-                Some((_, Direction::Descending)) => format!("{name} ▾"),
-            };
-            table_title(ui, cell, &text);
-            if place == 0 {
-                continue;
-            }
-            self.resize(ui, cell, *column);
-        }
-    }
-
-    fn resize(&mut self, ui: &mut Ui, cell: Rect, column: usize) {
-        let p = colors(ui);
-        let line = Stroke::new(LINE, p.border);
-        ui.painter().vline(cell.left(), cell.y_range(), line);
-        let x = cell.left() - 3.0..=cell.left() + 3.;
-        let edge = Rect::from_x_y_ranges(x, cell.y_range());
-        let edge = ui.interact(
-            edge,
-            ui.scope_id().with(("edge", column)),
-            Sense::DRAG,
-        );
-        if edge.dragged() {
-            let width = &mut self.widths[column - 1];
-            *width = (*width - edge.drag_delta().x).clamp(50., 300.);
-        }
-        edge.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
-    }
-
     fn handle_table(
         &mut self,
         ui: &mut Ui,
@@ -306,7 +271,7 @@ impl Table {
         ui.painter().rect_filled(head, 0., p.chrome);
         let columns =
             Columns::new(head.with_max_x(head.right() - bar), &layout.widths);
-        self.header(ui, &columns, &layout.shown);
+        self.header(ui, &columns.0, &layout.shown);
         ui.painter().hline(
             head.x_range(),
             head.bottom(),
@@ -452,13 +417,13 @@ impl Table {
         let selected = self.selection();
         let offers = Offers::new(items.iter().filter(|i| selected(i)));
         let (run, name, can) = offers.run;
-        for (what, name, enabled, keys) in [
-            (Ask::Show, "Show details", true, "Enter"),
-            (run, name, can.is_ok(), "Space"),
-            (Ask::OpenFolder, "Open folder", true, ""),
-            (Ask::Remove, "Remove from list", true, "Delete"),
+        for (what, name, can, keys) in [
+            (Ask::Show, "Show details", Ok(()), "Enter"),
+            (run, name, can, "Space"),
+            (Ask::OpenFolder, "Open folder", Ok(()), ""),
+            (Ask::Remove, "Remove from list", Ok(()), "Delete"),
         ] {
-            if menu_row(ui, enabled, false, [name, keys]) {
+            if menu_command(ui, can, false, [name, keys]) {
                 *ask = Some(what);
             }
         }
@@ -481,10 +446,11 @@ impl Layout {
             ui.painter().rect_filled(rect, 0., p.hover);
         }
         let columns = Columns::new(rect, &self.widths);
-        self.paint_cells(ui, &columns, progress, selected);
+        self.paint_cells(ui, &columns, progress, (selected, over));
         let close = columns.0[self.shown.len()].shrink(3.);
         let icon = if selected { p.on_selection } else { p.text };
-        (over || selected) && remove_button(ui, id, close, icon)
+        (over || selected)
+            && remove_button(ui, (id, title(progress)), close, icon)
     }
 }
 

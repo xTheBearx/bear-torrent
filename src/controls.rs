@@ -8,11 +8,11 @@ mod fields;
 mod menus;
 
 pub use bars::{alarm, bar, fact, icon_button, view, Icon};
-pub use buttons::{main_button, tool, work_button, Work};
-pub use dialogs::{dialog, dialog_buttons, enter, Dismiss};
+pub use buttons::{button, main_button, tool, work_button, Work};
+pub use dialogs::{dialog, dialog_buttons, dialog_buttons_why, enter, Dismiss};
 pub use display::{card, note, progress, table_title, Columns, Tone};
 pub use fields::{drop_down, field, options, tick};
-pub use menus::{menu, menu_body, menu_line, menu_row, side_row};
+pub use menus::{menu, menu_body, menu_command, menu_line, menu_row, side_row};
 
 use crate::theme::{colors, BODY, LINE, MARK_LINE};
 use eframe::egui::{
@@ -45,12 +45,20 @@ fn words(ui: &Ui, rect: Rect, text: RichText, color: Color32) {
 }
 
 /// The line around what has the keyboard.
-fn focus_line(ui: &Ui, response: &Response) {
+pub fn focus_line(ui: &Ui, response: &Response) {
     if response.has_focus() {
         let stroke = Stroke::new(MARK_LINE, colors(ui).accent);
         ui.painter()
             .rect_stroke(response.rect, 2., stroke, StrokeKind::Inside);
     }
+}
+
+/// A shortcut as the menus and tooltips write it.
+pub fn key_text(ctx: &egui::Context, keys: &egui::KeyboardShortcut) -> String {
+    ctx.format_shortcut(keys)
+        .replace("Comma", ",")
+        .replace("Plus", "+")
+        .replace("Minus", "−")
 }
 
 /// The user moves with the keyboard, so show where it is.

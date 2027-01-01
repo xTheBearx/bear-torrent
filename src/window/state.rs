@@ -116,6 +116,7 @@ impl Client {
             folder: self.folder.clone(),
             seed: self.seed,
             accepted: None,
+            expect_files: false,
             peer: None,
         };
         self.items.push(Item::new(id, job));
@@ -168,9 +169,7 @@ impl Client {
     /// This warning stays visible across page changes, including after Remove.
     pub(super) fn list_warning(&self) -> Option<String> {
         match &self.store {
-            None if self.restore_warning.is_some() => {
-                self.restore_warning.clone()
-            }
+            None if self.kept.warning.is_some() => self.kept.warning.clone(),
             None => Some(
                 "The download list is unavailable. Changes will not be saved \
                  when you close Bear Torrent."
@@ -185,7 +184,7 @@ impl Client {
                 safety::clean(&error)
             )
                 })
-                .or_else(|| self.restore_warning.clone()),
+                .or_else(|| self.kept.warning.clone()),
         }
     }
 

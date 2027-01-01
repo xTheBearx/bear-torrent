@@ -81,7 +81,7 @@ async fn filtering_limits_bulk_removal_to_visible_rows() {
 }
 
 #[tokio::test]
-async fn bulk_pause_skips_checking_files_in_either_order() {
+async fn bulk_pause_includes_checking_files_in_either_order() {
     let d = tempfile::tempdir().unwrap();
     let mut c = client(d.path());
     let ctx = egui::Context::default();
@@ -94,7 +94,8 @@ async fn bulk_pause_skips_checking_files_in_either_order() {
         change(&mut live, |p| {
             p.activity = crate::transfer::Activity::Downloading
         });
-        let (tx, checking_commands) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut checking_commands) =
+            tokio::sync::mpsc::unbounded_channel();
         checking.task.as_mut().unwrap().commands = tx;
         let (tx, mut live_commands) = tokio::sync::mpsc::unbounded_channel();
         live.task.as_mut().unwrap().commands = tx;
@@ -103,12 +104,11 @@ async fn bulk_pause_skips_checking_files_in_either_order() {
             c.items.reverse();
         }
         c.table.select(1);
-        assert!(c.can(Command::Run).is_err());
         c.run(Command::SelectAll, &ctx);
         assert!(c.can(Command::Run).is_ok());
         c.run(Command::Run, &ctx);
         assert!(matches!(live_commands.try_recv(), Ok(Action::Pause)));
-        assert!(checking_commands.is_empty());
+        assert!(matches!(checking_commands.try_recv(), Ok(Action::Pause)));
     }
 }
 
