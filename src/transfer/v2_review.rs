@@ -82,6 +82,7 @@ async fn review_regression_pause_during_initial_check() -> Result<()> {
         folder: dst.path().to_path_buf(),
         seed: true,
         accepted: Some(HashSet::new()),
+        expect_files: false,
         peer: None,
     };
     let engine = Engine::new(Limits::default(), Allow::Any, true);
@@ -149,6 +150,7 @@ async fn review_regression_retry_after_source_file_moved() -> Result<()> {
         folder: src.path().into(),
         seed: false,
         accepted: None,
+        expect_files: false,
         peer: None,
     };
     let mut item = crate::list::Item::new(1, job);
@@ -233,6 +235,7 @@ async fn review_regression_resume_while_adapter_is_missing() -> Result<()> {
         folder: src.path().into(),
         seed: true,
         accepted: Some(HashSet::new()),
+        expect_files: false,
         peer: None,
     };
     let task = start(&engine, job, |_| {});
@@ -316,6 +319,7 @@ async fn review_regression_skipped_file_does_not_block_restart() -> Result<()> {
         folder: src.path().into(),
         seed: false,
         accepted: None,
+        expect_files: false,
         peer: None,
     };
     let work = async {

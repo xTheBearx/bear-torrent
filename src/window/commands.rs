@@ -1,6 +1,7 @@
 //! Command dispatch, selection and keyboard handling.
 
-use super::{help, updates::Updates, *};
+use super::{updates::Updates, *};
+use crate::downloads::Column;
 
 /// Everything in the menus.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -19,6 +20,14 @@ pub(super) enum Command {
     Forward,
     /// The help view, where it was left.
     Help,
+    /// Look at what a link or a file holds.
+    Review,
+    /// Start what was reviewed.
+    Begin,
+    CancelReview,
+    Skip,
+    ChooseFolder,
+    Sort(Column),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -192,7 +201,7 @@ impl Client {
             Command::Forward if self.ahead().is_none() => {
                 Err("There is no page ahead.")
             }
-            _ => Ok(()),
+            _ => self.can_form(command),
         }
     }
 
@@ -215,6 +224,7 @@ impl Client {
             | Command::Help => self.go(command),
             Command::Appearance(action) => self.adjust_view(action, ctx),
             Command::System(action) => self.system_action(action, ctx),
+            _ => self.run_form(command, ctx),
         }
     }
 
@@ -234,10 +244,22 @@ impl Client {
     fn adjust_view(&mut self, action: Appearance, ctx: &egui::Context) {
         match action {
             Appearance::Theme(theme) => self.set_theme(theme, ctx),
+            // Over the help text the keys change only that text.
+            Appearance::Larger if self.zoom_help(ctx, Some(1.1)) => {}
+            Appearance::Smaller if self.zoom_help(ctx, Some(1. / 1.1)) => {}
+            Appearance::Normal if self.zoom_help(ctx, None) => {}
             Appearance::Larger => egui::gui_zoom::zoom_in(ctx),
             Appearance::Smaller => egui::gui_zoom::zoom_out(ctx),
             Appearance::Normal => ctx.set_zoom_factor(1.),
         }
+    }
+
+    fn zoom_help(&mut self, ctx: &egui::Context, by: Option<f32>) -> bool {
+        self.page == Page::Help
+            && match by {
+                Some(by) => self.help.zoom(ctx, by),
+                None => self.help.reset_zoom(ctx),
+            }
     }
 
     fn settings(&mut self, page: settings::Page) {
@@ -296,72 +318,6 @@ impl Client {
             self.engine.choose(self.choice.clone());
         }
         self.set_theme(values.theme, ctx);
-    }
-
-    fn dispatch_shortcuts(&mut self, ctx: &egui::Context, free: bool) {
-        let mut commands = vec![
-            Command::System(SystemAction::OpenFile),
-            Command::AddLink,
-            Command::System(SystemAction::Quit),
-            Command::Filter,
-            Command::Downloads,
-            Command::Add,
-            Command::Back,
-            Command::Forward,
-            Command::Help,
-            Command::System(SystemAction::Settings(settings::Page::Network)),
-            Command::System(SystemAction::Help),
-        ];
-        if free {
-            commands.extend([Command::SelectAll, Command::Run]);
-            commands.extend([Command::Do(Ask::Show), Command::Do(Ask::Remove)]);
-        }
-        for command in commands {
-            let keys = command.keys();
-            if keys.is_some_and(|k| ctx.input_mut(|i| i.consume_shortcut(&k))) {
-                self.run(command, ctx);
-            }
-        }
-    }
-
-    /// One step back: empty a filter, then return to the list.
-    fn escape(&mut self, focus: Option<egui::Id>, free: bool) {
-        if focus == Some(filter_id()) && !self.table.filter.is_empty() {
-            self.table.filter.clear();
-            self.wants.filter = true;
-        } else if focus == Some(help::search_id())
-            && !self.help.search.is_empty()
-        {
-            self.help.search.clear();
-            self.wants.filter = true;
-        } else if free || self.page == Page::Help {
-            self.page = Page::List;
-        }
-    }
-
-    /// The keys of every command, and Esc.
-    pub(super) fn shortcuts(&mut self, ui: &egui::Ui) {
-        let ctx = ui.ctx();
-        let menu = egui::Popup::is_any_open(ctx);
-        if !matches!(self.dialog, Dialog::None)
-            || self.closing != Closing::No
-            || menu
-        {
-            return;
-        }
-        // Keys that also do something in a field or on a button.
-        let focus = ctx.memory(|m| m.focused());
-        let free = focus.is_none() || focus == Some(table_id());
-        self.dispatch_shortcuts(ctx, free);
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.escape(focus, free);
-        }
-        // Ctrl and the wheel.
-        let zoom = ctx.input(|i| i.zoom_delta());
-        let help = self.page == Page::Help;
-        if zoom != 1. && !(help && self.help.zoom(ctx, zoom)) {
-            ctx.set_zoom_factor((ctx.zoom_factor() * zoom).clamp(0.5, 3.));
-        }
     }
 }
 

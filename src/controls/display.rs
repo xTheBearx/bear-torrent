@@ -73,15 +73,16 @@ pub fn note(ui: &mut Ui, tone: Tone, text: &str, button: Option<&str>) -> bool {
             .y
             .max(if button.is_some() { LIST_ROW } else { 0. });
     let size = egui::vec2(ui.available_width(), inside + 14.);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let edge = line(edge);
     ui.painter().rect(rect, 0., fill, edge, StrokeKind::Inside);
     let top = rect.center().y - words.size().y / 2.;
     let left = rect.left() + 10.;
     note_sign(ui, egui::pos2(left, top), sign, color);
-    ui.painter()
-        .galley(egui::pos2(left + 18., top), words, color);
+    // Its words can be selected and copied.
+    let at = Rect::from_min_size(egui::pos2(left + 18., top), words.size());
+    let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(at));
+    inside.add(egui::Label::new(words).selectable(true));
     note_button(ui, rect, wide, button)
 }
 

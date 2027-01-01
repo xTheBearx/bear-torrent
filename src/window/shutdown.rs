@@ -117,7 +117,7 @@ impl Client {
             }
             Shutdown::Failed(message) => {
                 ui.label(bold("Could not save the download list.", BODY));
-                ui.label(message);
+                ui.add(egui::Label::new(message).selectable(true));
                 true
             }
         };

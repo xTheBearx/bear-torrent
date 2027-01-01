@@ -22,6 +22,8 @@ def commands(platform, libraries, bear_design=None):
             "advisory",
         ]
     yield [sys.executable, "integration/test_checks.py"]
+    yield [sys.executable, "integration/code_map.py", "--check"]
+    yield [sys.executable, "integration/third_party.py", "--check"]
     yield ["cargo", "fmt", "--check", "-p", "bear-torrent"]
     yield [
         "cargo",

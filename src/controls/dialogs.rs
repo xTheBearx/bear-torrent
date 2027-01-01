@@ -1,6 +1,6 @@
 //! Modal dialogs, action buttons and default activation.
 
-use super::{focus_line, line, width_of};
+use super::{button, focus_line, line, width_of};
 use crate::theme::{
     bold, colors, DARK, DIALOG_MARGIN, DIALOG_TITLE, GAP, LIGHT, MARK_LINE,
     VIEW_NAME,
@@ -12,6 +12,15 @@ use eframe::egui::{
 
 /// The buttons of a dialog, at the right. Returns the one that was clicked.
 pub fn dialog_buttons(ui: &mut Ui, buttons: &[(&str, bool)]) -> Option<usize> {
+    dialog_buttons_why(ui, buttons, "")
+}
+
+/// The same, with a tooltip on a button that cannot be used.
+pub fn dialog_buttons_why(
+    ui: &mut Ui,
+    buttons: &[(&str, bool)],
+    why: &str,
+) -> Option<usize> {
     if buttons.is_empty() {
         return None;
     }
@@ -22,7 +31,8 @@ pub fn dialog_buttons(ui: &mut Ui, buttons: &[(&str, bool)]) -> Option<usize> {
         let all = widths.sum::<f32>() + gaps;
         ui.add_space((ui.available_width() - all).max(0.));
         for (i, (text, enabled)) in buttons.iter().enumerate() {
-            if ui.add_enabled(*enabled, egui::Button::new(*text)).clicked() {
+            let shown = button(ui, *enabled, *text);
+            if shown.on_disabled_hover_text(why).clicked() {
                 clicked = Some(i);
             }
         }

@@ -11,7 +11,8 @@ pub use details::details;
 pub use presentation::{activity_text, title};
 
 use crate::{list::Item, transfer::Progress};
-use sort::{sort_rows, Column, Direction};
+pub use sort::Column;
+use sort::{sort_rows, Direction};
 use std::collections::{BTreeSet, HashSet};
 
 pub struct Table {
@@ -78,6 +79,15 @@ impl Table {
             Some((current, Direction::Descending)) if current == column => None,
             _ => Some((column, Direction::Ascending)),
         };
+    }
+
+    pub fn sorted_by(&self) -> Option<Column> {
+        self.sort.map(|(column, _)| column)
+    }
+
+    /// As a click on the column's title.
+    pub fn sort_by(&mut self, column: Column) {
+        self.cycle_sort(column);
     }
 
     pub fn select(&mut self, id: u64) {

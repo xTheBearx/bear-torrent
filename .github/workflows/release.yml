@@ -15,6 +15,21 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # What needs no build: the script tests and the files that must be current.
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: |
+          python3 integration/test_checks.py
+          python3 integration/vendor.py
+          python3 integration/code_map.py --check
+          python3 integration/third_party.py --check
+
   build:
     strategy:
       fail-fast: false
@@ -167,16 +182,19 @@ jobs:
 
       - name: Sign and pack
         env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          # Only a run on main gets the key. Other branches build unsigned files.
+          WINDOWS_CERTIFICATE: ${{ github.ref == 'refs/heads/main' && secrets.WINDOWS_CERTIFICATE || '' }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
         run: |
           # A release must not go out unsigned because a secret is missing.
-          for name in WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              echo "::error::The secret $name is missing. See DEVELOPMENT.md."
-              exit 1
-            fi
-          done
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            for name in WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD; do
+              if [ -z "${!name}" ]; then
+                echo "::error::The secret $name is missing. See DEVELOPMENT.md."
+                exit 1
+              fi
+            done
+          fi
           for arch in x64 arm64; do
             mkdir -p "out/$arch"
             bash packaging/windows.sh "$VERSION" "files/windows-$arch/bear-torrent.exe" "$arch" "out/$arch"
@@ -313,7 +331,7 @@ jobs:
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [build, windows-test]
+    needs: [checks, build, windows-test]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Only this job can write, and it runs no code from the build.

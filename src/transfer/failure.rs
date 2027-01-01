@@ -1,6 +1,7 @@
 //! Classify the error before building a message. In particular, the OS may
 //! translate I/O error messages even when the application is using English.
 
+use super::preparation::FilesMissing;
 use crate::safety;
 use std::{fmt, io};
 
@@ -9,14 +10,15 @@ pub enum Failure {
     DiskFull,
     Io(io::ErrorKind, String),
     Blocked(String),
+    FilesMissing,
     WorkerStopped,
     Other(String),
 }
 
 impl Failure {
     pub(super) fn classify(error: &anyhow::Error) -> Self {
-        if error.is::<tokio::task::JoinError>() {
-            return Self::WorkerStopped;
+        if let Some(own) = Self::by_type(error) {
+            return own;
         }
         let message = || {
             let details = format!("{error:#}");
@@ -44,6 +46,17 @@ impl Failure {
         }
     }
 
+    /// Failures that need no message from their cause.
+    fn by_type(error: &anyhow::Error) -> Option<Self> {
+        if error.is::<tokio::task::JoinError>() {
+            Some(Self::WorkerStopped)
+        } else if error.is::<FilesMissing>() {
+            Some(Self::FilesMissing)
+        } else {
+            None
+        }
+    }
+
     // librqbit's TorrentStats::error is already a string. Keep this fallback
     // confined to that boundary. A local path or a context line is not an
     // errno.
@@ -62,6 +75,7 @@ impl Failure {
             Self::DiskFull => "disk full".into(),
             Self::Io(kind, _) => format!("I/O error ({kind:?})"),
             Self::Blocked(_) => "blocked by a file safety check".into(),
+            Self::FilesMissing => "saved files are missing".into(),
             Self::WorkerStopped => "worker stopped unexpectedly".into(),
             Self::Other(_) => "transfer failed".into(),
         }
@@ -87,6 +101,7 @@ impl fmt::Display for Failure {
                 "The disk is full. Free some space, then try again.",
             ),
             Self::Blocked(reason) => f.write_str(reason),
+            Self::FilesMissing => FilesMissing.fmt(f),
             Self::WorkerStopped => f.write_str(
                 "The torrent engine stopped unexpectedly. Try again.",
             ),

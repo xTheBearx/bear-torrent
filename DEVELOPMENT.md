@@ -1,6 +1,7 @@
 # Bear Torrent developer guide
 
-For installers, browser setup and everyday use, see the [user guide](README.md#install).
+For installers, browser setup and everyday use, see the [user guide](README.md#installation-and-updates).
+The [code map](docs/CODE-MAP.md) shows where the code for each task is.
 
 Bear Torrent is a Rust desktop client built with [librqbit](https://github.com/ikatson/rqbit) and [egui](https://github.com/emilk/egui). Run the commands below from the repository root with a current stable [Rust toolchain](https://rustup.rs/). The first build downloads dependencies.
 
@@ -85,7 +86,7 @@ python3 -m pip install -r ../bear-design/tools/requirements-parsers.txt
 python3 integration/check.py --bear-design ../bear-design
 ```
 
-For reproducibility, use Bear Design revision `e16ef15`. Add `--offline`
+For reproducibility, use Bear Design revision `c340a82`. Add `--offline`
 when Cargo dependencies are cached. The checker scans handwritten source,
 tests and installation scripts. The separate inventory check covers vendored
 crates. Rust import cycles and the behaviour of platform-specific installers
@@ -105,8 +106,8 @@ local test data with the [metadata tests](src/transfer/v2_metadata.rs) and
 [restart tests](src/transfer/v2_review.rs). Exercise a missing adapter,
 cancellation and recovery when changing the transfer lifecycle.
 
-[standard]: https://github.com/xTheBearx/bear-design/blob/e16ef15/CODE_QUALITY.md
-[checker]: https://github.com/xTheBearx/bear-design/blob/e16ef15/CHECKS.md
+[standard]: https://github.com/xTheBearx/bear-design/blob/c340a82/CODE_QUALITY.md
+[checker]: https://github.com/xTheBearx/bear-design/blob/c340a82/CHECKS.md
 
 ## Local checks
 
@@ -116,7 +117,8 @@ Install Python 3.11 or later and the Rust components with `rustup component add 
 python3 integration/check.py
 ```
 
-The command checks all seven local dependencies, runs the Python regressions, verifies Rust formatting, runs Clippy with warnings as errors, then runs the locked Rust tests, three library suites and the desktop checks for the host. With the dependencies cached, use `python3 integration/check.py --offline`. A failed step returns a nonzero exit status. Browser handoff still needs a manual check.
+The command checks all seven local dependencies, runs the Python regressions, checks that the code map and
+`THIRD-PARTY.txt` are current, verifies Rust formatting, runs Clippy with warnings as errors, then runs the locked Rust tests, three library suites and the desktop checks for the host. With the dependencies cached, use `python3 integration/check.py --offline`. A failed step returns a nonzero exit status. Browser handoff still needs a manual check.
 
 To isolate a Rust failure, run the relevant step directly.
 
@@ -152,6 +154,12 @@ python3 integration/check-dependencies.py
 
 Follow the [patch maintenance guide](docs/VENDOR.md) for the seven crates in [vendor/](vendor/). It lists the upstream versions, the behavior each patch preserves, the tests to run and when an override can be removed. Run `python3 integration/vendor.py` for the offline inventory check alone. Use `python3 integration/vendor.py diff PATH --stat` to compare a local copy with the corresponding unpacked upstream crate.
 
+Continuous integration runs this command on every push to `main` and every pull request. It cannot run the
+Bear source checker, which is in a private repository, so run it with `--bear-design` before merging.
+
+After adding or moving a source file run `python3 integration/code_map.py`. After changing `Cargo.lock` run
+`python3 integration/third_party.py` and commit `THIRD-PARTY.txt`; every package ships it.
+
 ## Publish a release
 
 1. Set the new `major.minor.patch` version in [Cargo.toml](Cargo.toml) and run `cargo check` to update [Cargo.lock](Cargo.lock). The status bar, the About dialog, the packages and the tag all take the version from there.
@@ -170,4 +178,4 @@ powershell -ExecutionPolicy Bypass -File packaging\new-signing-key.ps1
 
 The script guides you through adding `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` as GitHub Actions secrets. Keep the key and password out of the repository. The script only saves a local copy if you specify `-Backup` with a private path outside the project.
 
-The workflow signs the program, installer and uninstaller. It stops before publishing if a secret is missing. Without the secrets, `packaging/windows.sh` still builds unsigned files on your own computer. Windows may still show an unknown publisher for a self-signed certificate on computers that do not trust it. The same secrets accept a base64-encoded `.pfx` code-signing certificate and its password.
+A run on `main` signs the program, installer and uninstaller. Other branches build unsigned files. It stops before publishing if a secret is missing. Without the secrets, `packaging/windows.sh` still builds unsigned files on your own computer. Windows may still show an unknown publisher for a self-signed certificate on computers that do not trust it. The same secrets accept a base64-encoded `.pfx` code-signing certificate and its password.

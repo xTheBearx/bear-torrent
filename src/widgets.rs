@@ -199,13 +199,14 @@ impl FileTable {
             ui.painter().rect_filled(rect, 0., p.hover);
         }
         let shade = |c| match (wanted, over) {
-            (true, _) => c,
-            // Muted words are hard to read on this color.
-            (false, true) => p.text,
+            // Muted and colored words are hard to read on this color.
+            (_, true) => p.text,
+            (true, false) => c,
             (false, false) => p.muted,
         };
         let name = RichText::new(shorten(&file.name, self.fits)).monospace();
-        cells.text(ui, 0, name, shade(p.name));
+        let named = if wanted { p.name } else { shade(p.name) };
+        cells.text(ui, 0, name, named);
         cells.text(ui, 1, size(file.len).into(), shade(p.text));
         cells.text(ui, 2, note.into(), shade(color));
     }

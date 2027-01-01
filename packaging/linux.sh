@@ -17,14 +17,14 @@ root="$work/root" doc="$work/root/usr/share/doc/bear-torrent"
 
 install -Dm755 "$binary" "$root/usr/bin/bear-torrent"
 "${STRIP:-strip}" "$root/usr/bin/bear-torrent"
-install -Dm644 assets/bear-torrent.png \
+install -Dm644 packaging/bear-torrent.png \
   "$root/usr/share/icons/hicolor/256x256/apps/bear-torrent.png"
 install -Dm644 packaging/bear-torrent.desktop \
   "$root/usr/share/applications/bear-torrent.desktop"
 install -Dm644 README.md "$doc/README.md"
 # Debian expects this name.
 install -Dm644 LICENSE "$doc/copyright"
-install -Dm644 -t "$doc" assets/fonts/OFL-*.txt
+install -Dm644 -t "$doc" THIRD-PARTY.txt assets/fonts/OFL-*.txt
 
 # The newest C library features the program uses decide where it can run.
 glibc=$(objdump -T "$binary" | grep -oP 'GLIBC_\K[0-9.]+' | sort -V | tail -1)
@@ -81,6 +81,7 @@ cp -a $root/. %{buildroot}/
 /usr/share/icons/hicolor/256x256/apps/bear-torrent.png
 %license /usr/share/doc/bear-torrent/copyright
 %doc /usr/share/doc/bear-torrent/README.md
+%license /usr/share/doc/bear-torrent/THIRD-PARTY.txt
 %doc /usr/share/doc/bear-torrent/OFL-*.txt
 %dir /usr/share/doc/bear-torrent
 SPEC
@@ -89,9 +90,10 @@ rpmbuild --quiet -bb --target "$rpm" --define "_topdir $work/rpm" \
   --define '_binary_payload w19.zstdio' "$work/bear-torrent.spec"
 cp "$work"/rpm/RPMS/$rpm/*.rpm "$output/$name.rpm"
 
-mkdir -p "$work/$name/integration" "$work/$name/assets/fonts"
-cp README.md LICENSE "$work/$name/"
-cp assets/bear-torrent.png "$work/$name/assets/"
+mkdir -p "$work/$name/integration" "$work/$name/assets/fonts" \
+  "$work/$name/packaging"
+cp README.md LICENSE THIRD-PARTY.txt "$work/$name/"
+cp packaging/bear-torrent.png "$work/$name/packaging/"
 cp assets/fonts/OFL-*.txt "$work/$name/assets/fonts/"
 cp integration/{install,uninstall}.sh "$work/$name/integration/"
 cp "$root/usr/bin/bear-torrent" "$work/$name/"

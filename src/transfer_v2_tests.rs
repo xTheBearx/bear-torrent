@@ -134,6 +134,7 @@ async fn download(
         folder: folder.into(),
         seed: true,
         accepted: None,
+        expect_files: false,
         peer: Some(peer),
     };
     let work = run(&engine, job, rx, &tx);

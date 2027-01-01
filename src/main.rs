@@ -63,7 +63,7 @@ fn main() -> eframe::Result {
 
 fn options() -> eframe::NativeOptions {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!(
-        "../assets/bear-torrent.png"
+        "../packaging/bear-torrent.png"
     ))
     .expect("The bundled icon is valid");
     eframe::NativeOptions {

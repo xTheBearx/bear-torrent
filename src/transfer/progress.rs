@@ -177,6 +177,21 @@ impl Progress {
         )
     }
 
+    /// A pause asked for now is kept, also before the engine can act on it.
+    pub fn pausable(&self) -> bool {
+        use Activity::*;
+        self.ready() && self.activity != Paused
+            || matches!(
+                self.activity,
+                Starting { paused: false }
+                    | Checking { paused: false }
+                    | Waiting {
+                        intent: Intent::Run,
+                        ..
+                    }
+            )
+    }
+
     pub(super) fn update(
         &mut self,
         stats: &TorrentStats,

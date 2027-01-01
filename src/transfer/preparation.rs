@@ -18,6 +18,21 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 
+/// Saved data is gone: moved, deleted, or on a drive that is not there.
+#[derive(Debug)]
+pub(super) struct FilesMissing;
+
+impl std::fmt::Display for FilesMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "The downloaded files are no longer in the folder. Put them back, \
+             or choose Try again to download them anew.",
+        )
+    }
+}
+
+impl std::error::Error for FilesMissing {}
+
 /// What the torrent would write, shown before anything is saved.
 pub struct ReviewFile {
     /// Its number in the torrent.
@@ -285,6 +300,14 @@ impl Inspection<'_> {
         .await?
     }
 
+    /// A download with saved data must still find some of its files.
+    fn check_saved(&mut self, plan: &Review) -> Result<()> {
+        let found = plan.files.iter().any(|f| f.exists);
+        ensure!(!self.job.expect_files || found, FilesMissing);
+        self.job.expect_files = false;
+        Ok(())
+    }
+
     async fn approve(
         &mut self,
         listing: &Listing,
@@ -292,6 +315,7 @@ impl Inspection<'_> {
         let plan =
             Arc::new(self.look(listing, self.job.accepted.clone()).await?);
         if self.job.accepted.is_some() {
+            self.check_saved(&plan)?;
             return Ok(Some(plan));
         }
         self.tx.send_replace(Progress {

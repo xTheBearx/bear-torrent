@@ -122,6 +122,15 @@ impl Help {
         over
     }
 
+    /// Puts the text back to its usual size when the pointer is over it.
+    pub fn reset_zoom(&mut self, ctx: &egui::Context) -> bool {
+        let over = self.zoom(ctx, 1.);
+        if over {
+            self.larger = 0.;
+        }
+        over
+    }
+
     /// The topics that hold what is typed, keeping one of them chosen.
     fn found(&mut self, topics: &[Topic]) -> Vec<usize> {
         let found: Vec<_> = (0..topics.len())

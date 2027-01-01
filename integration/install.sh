@@ -21,7 +21,7 @@ case "$app" in
 esac
 install -Dm755 "$binary" "$app"
 icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
-install -Dm644 assets/bear-torrent.png "$icons/bear-torrent.png"
+install -Dm644 packaging/bear-torrent.png "$icons/bear-torrent.png"
 mkdir -p "$apps"
 cat > "$apps/bear-torrent.desktop" <<DESKTOP
 [Desktop Entry]

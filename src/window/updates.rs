@@ -235,22 +235,28 @@ impl Updates {
         opened
     }
 
+    fn words(&self, ui: &mut egui::Ui, title: &str, text: &str) {
+        // Selectable, so that a reason for failing can be copied.
+        ui.add(egui::Label::new(bold(title, BODY)).selectable(true));
+        if !text.is_empty() {
+            ui.label(text);
+        }
+        if let Stage::Working(work) = &self.stage {
+            work_progress(ui, work);
+        }
+        let version = Version::current();
+        ui.weak(format!("You have Bear Torrent {version}."));
+    }
+
     /// Returns the button that was chosen, and whether to stay open.
     fn draw(&self, ctx: &egui::Context) -> (Option<usize>, bool) {
         let (title, text, buttons) = self.stage.text();
         let mut clicked = None;
         let dismissed = dialog(ctx, "Updates", 400., |ui| {
-            ui.label(bold(&title, BODY));
-            if !text.is_empty() {
-                ui.label(text);
-            }
-            if let Stage::Working(work) = &self.stage {
-                work_progress(ui, work);
-            }
-            let version = Version::current();
-            ui.weak(format!("You have Bear Torrent {version}."));
+            self.words(ui, &title, text);
             ui.add_space(6.);
-            clicked = dialog_buttons(ui, &buttons);
+            let why = "An installation cannot be stopped.";
+            clicked = dialog_buttons_why(ui, &buttons, why);
             if clicked.is_none() && buttons[0].1 && enter(ui, None) {
                 clicked = Some(0);
             }

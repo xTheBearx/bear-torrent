@@ -11,6 +11,8 @@ pub(super) enum Pick {
 
 pub(super) struct Startup {
     folder: PathBuf,
+    /// The chosen folder, when it is not there now.
+    away: Option<PathBuf>,
     storage: anyhow::Result<Option<(Store, Restored)>>,
 }
 
@@ -19,11 +21,7 @@ impl Startup {
         if let Some(directory) = &data {
             crate::update::clean_up(&directory.join(updates::FOLDER));
         }
-        let folder = if previous.is_dir() {
-            previous
-        } else {
-            preferences::default_folder()
-        };
+        let (folder, away) = usable_folder(previous);
         let storage = data
             .map(|directory| {
                 let store = Store::new(directory.join("transfers"))?;
@@ -31,8 +29,23 @@ impl Startup {
                 Ok((store, restored))
             })
             .transpose();
-        Self { folder, storage }
+        Self {
+            folder,
+            away,
+            storage,
+        }
     }
+}
+
+/// The folder to use now, and the chosen one if that is another.
+fn usable_folder(chosen: PathBuf) -> (PathBuf, Option<PathBuf>) {
+    let usual = preferences::default_folder();
+    // The usual one is made by the first download.
+    if chosen.is_dir() || chosen == usual {
+        return (chosen, None);
+    }
+    let away = (!chosen.as_os_str().is_empty()).then_some(chosen);
+    (usual, away)
 }
 
 impl Client {
@@ -59,7 +72,7 @@ impl Client {
         self.store = Some(store);
         self.items = restored.items;
         if let Some(error) = restored.first_error {
-            self.restore_warning = Some(format!(
+            self.kept.warning = Some(format!(
                 "Could not restore {} saved {}. {}",
                 restored.skipped,
                 if restored.skipped == 1 {
@@ -83,13 +96,21 @@ impl Client {
 
     fn loaded(&mut self, startup: Startup, ctx: &egui::Context) {
         self.folder = startup.folder;
+        self.kept.away = startup.away;
+        if let Some(away) = &self.kept.away {
+            self.notice = format!(
+                "“{}” is not available, so new downloads go to the usual \
+                 folder for now.",
+                safety::clean(&away.display().to_string())
+            );
+        }
         match startup.storage {
             Ok(Some((store, restored))) => {
                 self.restore_items(store, restored, ctx);
             }
             Err(error) => {
                 diagnostics::error("open download list", &error);
-                self.restore_warning = Some(format!(
+                self.kept.warning = Some(format!(
                     "Could not open the download list. Changes will not be \
                      saved. {}",
                     safety::clean(&format!("{error:#}"))
@@ -143,7 +164,10 @@ impl Client {
         match result {
             Ok(Some(path)) => match kind {
                 Pick::Torrent => self.source = path.display().to_string(),
-                Pick::Folder => self.folder = path,
+                Pick::Folder => {
+                    self.folder = path;
+                    self.kept.away = None;
+                }
             },
             Ok(None) => {}
             Err(reason) => self.notice = reason.into(),
@@ -220,6 +244,17 @@ mod tests {
         c.next_link();
         assert_eq!(c.source, "next.torrent");
         assert!(invalid.is_file());
+    }
+
+    #[test]
+    fn a_folder_that_is_away_is_remembered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gone = tmp.path().join("drive");
+        let (used, away) = usable_folder(gone.clone());
+        assert_ne!(used, gone);
+        assert_eq!(away, Some(gone));
+        assert_eq!(usable_folder(tmp.path().into()).1, None);
+        assert_eq!(usable_folder(PathBuf::new()).1, None);
     }
 
     #[tokio::test]

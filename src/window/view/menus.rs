@@ -52,10 +52,16 @@ impl Client {
                 false,
             );
             row(ui, Command::AddLink, "Add magnet link…", false);
+            row(ui, Command::ChooseFolder, "Choose download folder…", false);
             menu_line(ui);
             row(ui, Command::System(SystemAction::Quit), "Quit", false);
         });
         menu(ui, "Download", |ui| {
+            row(ui, Command::Review, "Review torrent", false);
+            row(ui, Command::Begin, self.begin_name(), false);
+            row(ui, Command::CancelReview, "Cancel", false);
+            row(ui, Command::Skip, "Skip", false);
+            menu_line(ui);
             row(ui, Command::Do(Ask::Show), "Show details", false);
             row(ui, Command::Run, self.offers().run.1, false);
             row(ui, Command::Do(Ask::OpenFolder), "Open folder", false);
@@ -77,6 +83,8 @@ impl Client {
     fn view_menu(&self, ui: &mut egui::Ui, row: &mut MenuRow<'_>) {
         menu(ui, "View", |ui| {
             self.page_rows(ui, row);
+            menu_line(ui);
+            self.sort_rows(ui, row);
             menu_line(ui);
             for (theme, name) in [
                 (ThemePreference::System, "Follow system theme"),
@@ -108,9 +116,9 @@ impl Client {
         let mut row =
             |ui: &mut egui::Ui, command: Command, name: &str, on: bool| {
                 let keys = command.keys();
-                let keys = keys.map(|k| ui.ctx().format_shortcut(&k));
-                let can = self.can(command).is_ok();
-                if menu_row(ui, can, on, [name, &keys.unwrap_or_default()]) {
+                let keys = keys.map(|k| key_text(ui.ctx(), &k));
+                let words = [name, &keys.unwrap_or_default()];
+                if menu_command(ui, self.can(command), on, words) {
                     chosen = Some(command);
                 }
             };
@@ -132,10 +140,13 @@ impl Client {
         icon: Icon,
         name: &str,
     ) {
-        let can = self.can(command).is_ok();
-        let keys = command.keys().map(|k| ui.ctx().format_shortcut(&k));
-        let tip = format!("{name} ({})", keys.unwrap_or_default());
-        if icon_button(ui, can, icon, &tip).clicked() {
+        let can = self.can(command);
+        let keys = command.keys().map(|k| key_text(ui.ctx(), &k));
+        let mut tip = format!("{name} ({})", keys.unwrap_or_default());
+        if let Err(why) = can {
+            tip = format!("{tip}. {why}");
+        }
+        if icon_button(ui, can.is_ok(), icon, &tip).clicked() {
             self.run(command, ui.ctx());
         }
     }

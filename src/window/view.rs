@@ -26,7 +26,7 @@ impl Client {
     fn command(&mut self, ui: &mut egui::Ui, command: Command, name: &str) {
         let can = self.can(command);
         let button = tool(ui, can.is_ok(), name);
-        let keys = command.keys().map(|k| ui.ctx().format_shortcut(&k));
+        let keys = command.keys().map(|k| key_text(ui.ctx(), &k));
         let button = match (can, keys) {
             (Err(why), _) => button.on_disabled_hover_text(why),
             (_, Some(keys)) => button.on_hover_text(format!("{name} ({keys})")),
@@ -42,7 +42,7 @@ impl Client {
             let Some(item) = self.item(id) else { return };
             let p = item.progress();
             if matches!(p.phase(), Phase::Finding | Phase::Review) {
-                self.review_buttons(ui, id);
+                self.review_buttons(ui);
                 return;
             }
         }
@@ -51,63 +51,48 @@ impl Client {
         self.command(ui, Command::Do(Ask::OpenFolder), "Open folder");
         self.command(ui, Command::Do(Ask::Remove), "Remove from list");
         if self.page == Page::List {
-            let right = egui::Layout::right_to_left(egui::Align::Center);
-            ui.with_layout(right, |ui| {
-                let keys = Command::Filter.keys().unwrap();
-                let hint =
-                    format!("Filter  ({})", ui.ctx().format_shortcut(&keys));
-                let edit = egui::TextEdit::singleline(&mut self.table.filter)
-                    .hint_text(hint)
-                    .desired_width(ui.available_width().min(170.) - 12.);
-                let edit = field(ui, edit, filter_id());
-                if std::mem::take(&mut self.wants.filter) {
-                    edit.request_focus();
-                }
-            });
+            self.filter_field(ui);
         }
     }
 
-    fn begin_button(
-        ui: &mut egui::Ui,
-        item: &Item,
-        plan: &crate::transfer::Review,
-    ) -> bool {
-        let choice = plan.choice(&item.skipped);
-        let existing = choice.existing > 0;
-        let why = review_block(&choice, plan.most, item.overwrite);
-        let text = if existing {
-            "Resume download"
-        } else {
-            "Start download"
-        };
-        let button = main_button(ui, why.is_none(), text);
-        button.on_disabled_hover_text(why.unwrap_or("")).clicked()
+    fn filter_field(&mut self, ui: &mut egui::Ui) {
+        // In a narrow window the filter takes a line of its own.
+        if ui.available_rect_before_wrap().width() < 182. {
+            ui.end_row();
+        }
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        ui.with_layout(right, |ui| {
+            let keys = Command::Filter.keys().unwrap();
+            let hint = format!("Filter  ({})", key_text(ui.ctx(), &keys));
+            let edit = egui::TextEdit::singleline(&mut self.table.filter)
+                .hint_text(hint)
+                .desired_width(ui.available_width().min(170.) - 12.);
+            let edit = field(ui, edit, filter_id());
+            if std::mem::take(&mut self.wants.filter) {
+                edit.request_focus();
+            }
+        });
     }
 
-    fn review_buttons(&mut self, ui: &mut egui::Ui, id: u64) {
-        let Some(item) = self.item(id) else { return };
-        let p = item.progress();
-        if let (Phase::Review, Some(plan)) = (p.phase(), &p.review) {
-            if Self::begin_button(ui, item, plan) {
-                if let Some(task) = &item.task {
-                    let _ =
-                        task.commands.send(Action::Begin(item.skipped.clone()));
-                }
-                self.page = Page::List;
-                self.next_link();
+    fn review_buttons(&mut self, ui: &mut egui::Ui) {
+        if self.can(Command::Begin) != Err("There is no review to start from.")
+        {
+            let why = self.can(Command::Begin);
+            let button = main_button(ui, why.is_ok(), self.begin_name());
+            if button
+                .on_disabled_hover_text(why.err().unwrap_or(""))
+                .clicked()
+            {
+                self.run(Command::Begin, ui.ctx());
                 return;
             }
         }
-        // Back to the form, for example to choose another folder.
         let cancel = tool(ui, true, "Cancel");
         if cancel
             .on_hover_text("Back to the link and the folder")
             .clicked()
         {
-            let input = item.job.input.clone();
-            self.remove(id);
-            self.source = input;
-            self.page = Page::Add;
+            self.run(Command::CancelReview, ui.ctx());
         }
     }
 
@@ -139,10 +124,12 @@ impl Client {
         self.status_bar(ui);
         if !matches!(self.page, Page::Add | Page::Help) {
             egui::Panel::top("page bar")
-                .exact_size(PAGE_BAR)
-                .frame(bar(c.chrome))
+                .min_size(PAGE_BAR)
+                .frame(
+                    bar(c.chrome).inner_margin(egui::Margin::symmetric(8, 6)),
+                )
                 .show(ui, |ui| {
-                    ui.horizontal_centered(|ui| self.page_bar(ui));
+                    ui.horizontal_wrapped(|ui| self.page_bar(ui));
                 });
         }
     }
@@ -205,12 +192,9 @@ impl Client {
         }
         self.bars(ui);
         self.central(ui);
+        self.wants.had = ui.memory(|m| m.focused());
         if self.page != before {
-            // Going somewhere new leaves nothing ahead.
-            if self.page != Page::List {
-                self.forward = None;
-            }
-            self.notice.clear();
+            self.arrived();
         }
         let running = |i: &Item| !i.progress().phase().ended();
         if self.items.iter().any(running) {
@@ -220,6 +204,14 @@ impl Client {
         ui.ctx().request_repaint_after(Duration::from_secs(2));
         self.dialogs(ui.ctx());
         self.close_question(ui.ctx());
+    }
+
+    fn arrived(&mut self) {
+        // Going somewhere new leaves nothing ahead.
+        if self.page != Page::List {
+            self.forward = None;
+        }
+        self.notice.clear();
     }
 
     /// Say why nothing downloads while the chosen network is off.
@@ -284,22 +276,23 @@ fn form_row(
     ui: &mut egui::Ui,
     label: &str,
     text: &str,
-    add: impl FnOnce(&mut egui::Ui),
+    add: impl FnOnce(&mut egui::Ui, egui::Id),
 ) -> bool {
     let size = egui::vec2(ui.available_width(), FIELD);
     let left = egui::Layout::left_to_right(egui::Align::Center);
     ui.allocate_ui_with_layout(size, left, |ui| {
         let words = egui::vec2(60., FIELD);
-        ui.allocate_ui_with_layout(words, left, |ui| {
+        let named = ui.allocate_ui_with_layout(words, left, |ui| {
             ui.set_width(60.);
-            ui.label(label);
+            ui.label(label).id
         });
+        let named = named.inner;
         let right = egui::Layout::right_to_left(egui::Align::Center);
         ui.with_layout(right, |ui| {
             let button =
                 egui::Button::new(text).min_size(egui::vec2(76., FIELD));
             let clicked = ui.add(button).clicked();
-            ui.with_layout(left, add);
+            ui.with_layout(left, |ui| add(ui, named));
             clicked
         })
         .inner
@@ -311,12 +304,12 @@ impl Client {
     fn source_field(&mut self, ui: &mut egui::Ui) -> bool {
         let id = egui::Id::unique("source");
         let mut submit = false;
-        let browse = form_row(ui, "Torrent", "Browse…", |ui| {
+        let browse = form_row(ui, "Torrent", "Browse…", |ui, name| {
             let edit = egui::TextEdit::singleline(&mut self.source)
                 .font(egui::TextStyle::Monospace)
                 .hint_text("magnet:?xt=…")
                 .desired_width(f32::INFINITY);
-            let edit = field(ui, edit, id);
+            let edit = field(ui, edit, id).labelled_by(name);
             if std::mem::take(&mut self.wants.link) {
                 edit.request_focus();
             }
@@ -339,7 +332,7 @@ impl Client {
                  on this window.";
             ui.add(egui::Label::new(egui::RichText::new(hint).weak()).wrap());
         });
-        if form_row(ui, "Save to", "Change…", |ui| {
+        if form_row(ui, "Save to", "Change…", |ui, _| {
             path_label(ui, &self.folder)
         }) {
             self.pick(ui.ctx(), Pick::Folder);
@@ -358,20 +351,19 @@ impl Client {
         ui.add_space(GAP);
         ui.horizontal(|ui| {
             ui.add_space(60. + GAP);
-            let ready = !self.source.trim().is_empty();
-            let button = main_button(ui, ready, "Review torrent");
-            let why = "Enter a magnet link or choose a file first.";
+            let can = self.can(Command::Review);
+            let button = main_button(ui, can.is_ok(), "Review torrent");
+            let why = can.err().unwrap_or("");
             submit |= button.on_disabled_hover_text(why).clicked();
-            submit &= ready;
             if !self.waiting.is_empty() {
                 if ui.button("Skip").clicked() {
-                    self.next_link();
+                    self.run(Command::Skip, ui.ctx());
                 }
                 ui.weak(format!("{} more waiting", self.waiting.len()));
             }
         });
         if submit {
-            self.add(ui.ctx());
+            self.run(Command::Review, ui.ctx());
         }
     }
 }

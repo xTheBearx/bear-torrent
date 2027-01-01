@@ -59,6 +59,8 @@ pub struct Settings {
     search: String,
     /// Give the keyboard to the search once.
     focus: bool,
+    /// The search had the keyboard at the end of the last frame.
+    searching: bool,
     before: Values,
     values: Values,
     adapters: Vec<Adapter>,
@@ -81,6 +83,7 @@ impl Settings {
             page,
             search: String::new(),
             focus: true,
+            searching: false,
             before: values.clone(),
             values,
             adapters: Vec::new(),
@@ -119,12 +122,14 @@ impl Settings {
 
     pub fn show(&mut self, ctx: &egui::Context) -> Result {
         let mut result = Result::default();
+        self.empty_on_escape(ctx);
         let dismissed = dialog(ctx, "Settings", 600., |ui| {
             let search = egui::Id::unique("search settings");
             self.columns(ui, search);
             let changed = self.values != self.before;
             let buttons = [("OK", true), ("Cancel", true), ("Apply", changed)];
-            let clicked = dialog_buttons(ui, &buttons);
+            let why = "Nothing has changed.";
+            let clicked = dialog_buttons_why(ui, &buttons, why);
             let ok = clicked == Some(0) || enter(ui, Some(search));
             if (ok || clicked == Some(2)) && changed {
                 self.before = self.values.clone();
@@ -133,7 +138,21 @@ impl Settings {
             result.close = ok || clicked == Some(1);
         });
         result.close |= dismissed.is_some();
+        let search = egui::Id::unique("search settings");
+        self.searching = ctx.memory(|m| m.has_focus(search));
         result
+    }
+
+    /// Esc in the search empties it, and only then closes the window.
+    fn empty_on_escape(&mut self, ctx: &egui::Context) {
+        let esc = egui::Key::Escape;
+        if self.searching
+            && !self.search.is_empty()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, esc))
+        {
+            self.search.clear();
+            self.focus = true;
+        }
     }
 
     fn pages(&mut self, ui: &mut egui::Ui, id: egui::Id) {
@@ -332,4 +351,42 @@ fn adapter_choices_keep_disconnected_and_unsaved_entries_without_duplicates() {
         settings.choices(),
         [Choice::Vpn, named("offline"), Choice::Any]
     );
+}
+
+#[cfg(test)]
+fn plain_values() -> Values {
+    Values {
+        limits: Limits::default(),
+        choice: Choice::Any,
+        theme: egui::ThemePreference::Dark,
+    }
+}
+
+#[test]
+fn escape_empties_the_search_before_it_closes() {
+    let ctx = egui::Context::default();
+    let mut settings = Settings::new(plain_values(), Page::Look);
+    settings.search = "theme".into();
+    let frame = |settings: &mut Settings, events| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut close = false;
+        ctx.run_ui(input, |ui| close = settings.show(ui.ctx()).close)
+            .drop_without_applying_deltas();
+        close
+    };
+    for _ in 0..3 {
+        frame(&mut settings, vec![]);
+    }
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    assert!(!frame(&mut settings, vec![escape]));
+    assert_eq!(settings.search, "");
 }

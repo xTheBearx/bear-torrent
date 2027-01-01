@@ -177,7 +177,7 @@ mod system {
         let entries = data.join("applications");
         std::fs::create_dir_all(&icons)?;
         std::fs::create_dir_all(&entries)?;
-        let icon = include_bytes!("../assets/bear-torrent.png");
+        let icon = include_bytes!("../packaging/bear-torrent.png");
         std::fs::write(icons.join("bear-torrent.png"), icon)?;
         std::fs::write(entries.join(ENTRY), entry)?;
         // Helps older desktops. Not every system has it.

@@ -47,13 +47,12 @@ fn check_mark(ui: &Ui, rect: Rect, color: egui::Color32) {
     words(ui, mark, "✓".into(), color);
 }
 
-/// One command in a menu. Returns true, and closes the menu, when it is chosen.
-pub fn menu_row(
+fn row(
     ui: &mut Ui,
     enabled: bool,
     on: bool,
     [text, keys]: [&str; 2],
-) -> bool {
+) -> egui::Response {
     let size = egui::vec2(ui.available_width(), MENU_ROW);
     let sense = if enabled {
         Sense::click()
@@ -70,11 +69,32 @@ pub fn menu_row(
     response.widget_info(|| {
         WidgetInfo::selected(Role::MenuItem, enabled, on, text)
     });
-    let chosen = enabled && response.clicked();
-    if chosen {
+    if enabled && response.clicked() {
         ui.close();
     }
-    chosen
+    response
+}
+
+/// One choice in a list. Returns true, and closes the menu, when it is chosen.
+pub fn menu_row(ui: &mut Ui, on: bool, words: [&str; 2]) -> bool {
+    row(ui, true, on, words).clicked()
+}
+
+/// One command in a menu. When it cannot be used its tooltip says why.
+pub fn menu_command(
+    ui: &mut Ui,
+    can: Result<(), &str>,
+    on: bool,
+    words: [&str; 2],
+) -> bool {
+    let response = row(ui, can.is_ok(), on, words);
+    match can {
+        Ok(()) => response.clicked(),
+        Err(why) => {
+            response.on_hover_text(why);
+            false
+        }
+    }
 }
 
 pub fn menu_line(ui: &mut Ui) {
