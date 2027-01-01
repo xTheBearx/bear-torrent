@@ -22,7 +22,7 @@ Bear Torrent is a free BitTorrent app for Windows, Linux and macOS. Open a magne
 
 For a portable Windows copy, extract the **ZIP** and open `bear-torrent.exe`. To update, see [Update Bear Torrent](#update-bear-torrent) below.
 
-Windows or macOS may warn you that the publisher is unverified. Only continue if you trust the download. On a Mac, if the first launch is blocked, look for **Open Anyway** in **System Settings → Privacy & Security**.
+Bear Torrent signs Windows releases with a [self-signed certificate](https://github.com/xTheBearx/bear-torrent/blob/main/packaging/Bear-Windows.cer). Windows may still warn you that the publisher is unverified. Only continue if you trust the download. On a Mac, if the first launch is blocked, look for **Open Anyway** in **System Settings → Privacy & Security**.
 
 ### Update Bear Torrent
 

@@ -44,6 +44,7 @@ def commands(platform, libraries, bear_design=None):
 def desktop_commands(platform):
     """Test the desktop integration available on the host."""
     if platform == "linux":
+        yield [sys.executable, "integration/test_windows_signing.py"]
         yield ["bash", "integration/test-linux.sh"]
     elif platform == "win32":
         yield [

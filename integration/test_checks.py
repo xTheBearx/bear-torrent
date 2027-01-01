@@ -188,6 +188,10 @@ class LocalCheckTests(unittest.TestCase):
         self.assertIn(lint.split(), plan)
 
     def test_desktop_checks_follow_the_host(self):
+        self.assertIn(
+            [sys.executable, "integration/test_windows_signing.py"],
+            list(commands("linux", [])),
+        )
         self.assertEqual(
             list(commands("linux", []))[-1],
             ["bash", "integration/test-linux.sh"],

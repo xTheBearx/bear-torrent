@@ -24,8 +24,13 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Install tools for offline signing tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64-posix nsis openssl osslsigncode zip
       - run: |
           python3 integration/test_checks.py
+          python3 integration/test_windows_signing.py
           python3 integration/vendor.py
           python3 integration/code_map.py --check
           python3 integration/third_party.py --check
@@ -175,7 +180,7 @@ jobs:
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
-      - run: sudo apt-get update && sudo apt-get install -y nsis osslsigncode zip
+      - run: sudo apt-get update && sudo apt-get install -y nsis openssl osslsigncode zip
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -185,18 +190,10 @@ jobs:
       - name: Sign and pack
         env:
           # Only a run on main gets the key. Other branches build unsigned files.
+          WIN_SIGN_REQUIRED: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
           WINDOWS_CERTIFICATE: ${{ github.ref == 'refs/heads/main' && secrets.WINDOWS_CERTIFICATE || '' }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
         run: |
-          # A release must not go out unsigned because a secret is missing.
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            for name in WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD; do
-              if [ -z "${!name}" ]; then
-                echo "::error::The secret $name is missing. See DEVELOPMENT.md."
-                exit 1
-              fi
-            done
-          fi
           for arch in x64 arm64; do
             mkdir -p "out/$arch"
             bash packaging/windows.sh "$VERSION" "files/windows-$arch/bear-torrent.exe" "$arch" "out/$arch"

@@ -42,6 +42,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `integration/test-macos.rs` | Run on the main thread with `cargo test --test macos-open`. |
 | `integration/test-windows-package.ps1` | Run with pwsh on any desktop. |
 | `integration/test_checks.py` | Offline tests for local checks, vendor patches and dependency reports. |
+| `integration/test_windows_signing.py` | Exercise Windows release signing offline, using only a disposable PFX. |
 | `integration/third_party.py` | Write THIRD-PARTY.txt, the licences of what the program ships from others. |
 | `integration/uninstall.ps1` | Removes what install.ps1 added. |
 | `integration/uninstall.sh` | Removes what install.sh added. |
@@ -49,8 +50,9 @@ own descriptions. After adding, moving or redescribing a file, run
 | `integration/vendor.py` | Check Cargo overrides and compare them with unpacked upstream crates. |
 | `packaging/linux.sh` | Builds a .deb, an .rpm and a .tar.gz for the binary's processor. |
 | `packaging/macos.sh` | Builds a disk image for Intel and Apple Macs. |
-| `packaging/new-signing-key.ps1` | Create a Windows signing key and save it in the release environment. |
-| `packaging/sign.sh` | Signs a Windows program in place: sign.sh FILE The key comes from WINDOWS_CERTIFICATE (a .pfx in base64) and WINDOWS_CERTIFICATE_PASSWORD. |
+| `packaging/set-signing-key.ps1` | Configure GitHub release secrets using the original Bear Torrent PFX. |
+| `packaging/sign.sh` | Sign a Windows executable and verify it against the shared Bear certificate. |
+| `packaging/test-signing-key.ps1` | Exercise release provisioning offline with a temporary key and a fake CLI. |
 | `packaging/windows.nsi` | Windows setup program. |
 | `packaging/windows.sh` | Builds the Windows ZIP and installer. |
 | `src/background.rs` | One result delivered to the event loop. |

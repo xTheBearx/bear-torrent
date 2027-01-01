@@ -137,6 +137,7 @@ The tests generate torrents and download from a loopback seed with DHT disabled.
 |---|---|---|
 | Browser | Open [integration/check.html](integration/check.html) from disk and click **Open Bear Torrent**. | Confirm that the placeholder magnet reaches the app. Close it without starting a transfer. |
 | Linux | Run `bash integration/test-linux.sh` with `gio` and `xdg-mime` installed. | Uses temporary settings to check installation, a magnet passed as one argument and cleanup on uninstall. |
+| Windows signing | Run `python3 integration/test_windows_signing.py` on Linux. | Checks release policy, certificate identity and signing of the portable app, setup and uninstaller with a disposable key. |
 | Windows ZIP | Run `pwsh -NoProfile -File integration/test-windows-package.ps1` with PowerShell 7. | Checks archive layout, executable selection and uninstaller cleanup without changing file associations. |
 | macOS | Run `cargo test --locked --test macos-open` on a Mac. | Checks delivery of a magnet and a torrent file through AppKit. The full macOS test suite includes this test. |
 
@@ -170,12 +171,45 @@ The [release workflow](.github/workflows/release.yml) builds and tests the platf
 
 ### Windows signing
 
-To use the same self-signed certificate for future releases, run the following command once in PowerShell on your own Windows computer.
+Bear Torrent, Bear PDF and Bear Player share the public certificate
+[`packaging/Bear-Windows.cer`](packaging/Bear-Windows.cer). Bear Torrent
+already uses this key. Leave its GitHub secrets in place for normal releases.
+The SHA-256 fingerprint of the certificate in both Windows installers
+for version 0.6.0 is
 
-```powershell
-powershell -ExecutionPolicy Bypass -File packaging\new-signing-key.ps1
+```text
+160C2F72951DE003913995F9FFCA72054886BE70D5067376BACDC0DE1D62304A
 ```
 
-The script guides you through adding `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` to the repository's `release` environment. In **Settings**, **Environments**, create it first and allow only `main` to use it. Keep the key and password out of the repository. The script only saves a local copy if you specify `-Backup` with a private path outside the project.
+The certificate is self-signed, so Windows may still warn about an unknown
+publisher.
 
-A run on `main` signs the program, installer and uninstaller. Other branches build unsigned files. It stops before publishing if a secret is missing. Without the secrets, `packaging/windows.sh` still builds unsigned files on your own computer. Windows may still show an unknown publisher for a self-signed certificate on computers that do not trust it. The same secrets accept a base64-encoded `.pfx` code-signing certificate and its password.
+For a release from `main`, only the Windows packaging step receives the
+`release` environment secrets `WINDOWS_CERTIFICATE` (base64 PFX) and
+`WINDOWS_CERTIFICATE_PASSWORD`. It sets `WIN_SIGN_REQUIRED=1`. The signer
+checks the certificate before requesting a timestamp, then verifies each
+signed program, installer and uninstaller against the public certificate.
+Missing credentials, an incorrect certificate or a failed signature stop
+publication. Other branches build unsigned previews. Local unsigned builds
+require both secrets to be absent.
+
+To restore the secrets, use the original PFX outside the checkout. Restrict
+the GitHub `release` environment to `main`, sign in to the GitHub CLI with
+permission to manage the environment secrets, then run this in PowerShell 7
+from the repository root. Enter the password at the prompt.
+
+```powershell
+.\packaging\set-signing-key.ps1 -Pfx 'C:\path\Bear.pfx'
+```
+
+Use `-All` only when updating all three repositories together. Never commit
+the PFX or password. Certificate rotation requires a reviewed update to the
+public certificate and the expected SHA-256 in the signing tests in all three
+repositories.
+
+On Linux, `integration/check.py` includes the offline signing tests.
+PowerShell 7 runs the provisioning tests with a simulated GitHub CLI. For full
+coverage install `gcc-mingw-w64-x86-64-posix`, `nsis`, `openssl`,
+`osslsigncode` and `zip` on Ubuntu. Tests that need unavailable tools skip
+locally. CI installs them. The tests use a temporary key, omit the network
+timestamp request and verify the resulting Authenticode signatures.
