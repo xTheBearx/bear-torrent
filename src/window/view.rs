@@ -196,12 +196,6 @@ impl Client {
         if self.page != before {
             self.arrived();
         }
-        let running = |i: &Item| !i.progress().phase().ended();
-        if self.items.iter().any(running) {
-            ui.ctx().request_repaint_after(Duration::from_millis(300));
-        }
-        // The VPN can come and go while nothing else changes.
-        ui.ctx().request_repaint_after(Duration::from_secs(2));
         self.dialogs(ui.ctx());
         self.close_question(ui.ctx());
     }

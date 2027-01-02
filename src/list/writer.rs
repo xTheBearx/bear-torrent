@@ -5,9 +5,10 @@ use super::{diagnostics, Change, Files, Request};
 use anyhow::Result;
 use std::{
     collections::HashMap,
-    sync::{mpsc, Arc, Mutex},
+    sync::mpsc,
     time::{Duration, Instant},
 };
+use tokio::sync::watch;
 
 const RETRY: Duration = Duration::from_secs(2);
 type Barrier = mpsc::Sender<Result<()>>;
@@ -16,7 +17,7 @@ struct Writer<'a> {
     files: &'a Files,
     pending: HashMap<String, Change>,
     retry_at: Instant,
-    warning: Arc<Mutex<Option<String>>>,
+    warning: watch::Sender<Option<String>>,
 }
 
 impl Files {
@@ -32,7 +33,7 @@ impl Files {
     pub(super) fn write_list(
         &self,
         incoming: mpsc::Receiver<Request>,
-        warning: Arc<Mutex<Option<String>>>,
+        warning: watch::Sender<Option<String>>,
     ) {
         let mut writer = Writer {
             files: self,
@@ -110,18 +111,17 @@ impl Writer<'_> {
     }
 
     fn report(&self, error: Option<anyhow::Error>, flushed: Option<Barrier>) {
-        let mut warning = self.warning.lock().unwrap();
         if self.pending.is_empty() {
-            *warning = None;
+            self.warning.send_if_modified(|old| old.take().is_some());
         } else if let Some(error) = error {
             let message = format!("{error:#}");
-            if warning.as_ref() != Some(&message) {
+            if self.warning.borrow().as_ref() != Some(&message) {
                 diagnostics::error("save list", &error);
+                self.warning.send_replace(Some(message));
             }
-            *warning = Some(message);
         }
         if let Some(done) = flushed {
-            let result = match warning.as_deref() {
+            let result = match self.warning.borrow().as_deref() {
                 Some(message) => Err(anyhow::anyhow!("{message}")),
                 None => Ok(()),
             };

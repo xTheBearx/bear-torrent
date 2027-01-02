@@ -108,7 +108,7 @@ impl Activity {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Rates {
     /// MiB per second.
     pub down: f64,
@@ -190,6 +190,15 @@ impl Progress {
                         ..
                     }
             )
+    }
+
+    /// Compare the fields written by update, including exact sorting keys.
+    pub(super) fn same_stats(&self, other: &Self) -> bool {
+        self.activity == other.activity
+            && self.bytes == other.bytes
+            && self.uploaded == other.uploaded
+            && self.finished == other.finished
+            && self.rates == other.rates
     }
 
     pub(super) fn update(

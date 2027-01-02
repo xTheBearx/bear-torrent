@@ -125,6 +125,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `src/window/keys.rs` | Keyboard shortcuts, Esc and zoom. |
 | `src/window/lifecycle.rs` | Desktop jobs. |
 | `src/window/preferences.rs` | Read and write the window preferences. |
+| `src/window/redraw.rs` | Wake the window when a worker publishes a change. |
 | `src/window/release.rs` | Build and publisher details shared by About and Updates. |
 | `src/window/review_regression.rs` | Regression tests for review, progress and queue state in the window. |
 | `src/window/shutdown.rs` | Close only after the writer acknowledges the final snapshot or the user opts out. |

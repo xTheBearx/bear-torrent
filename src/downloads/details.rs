@@ -12,6 +12,16 @@ use crate::{
     widgets::{path_label, size},
 };
 use eframe::egui::{self, Sense, Ui};
+use std::time::Duration;
+
+/// Wake only this details view, when its displayed second changes.
+fn elapsed_seconds(ui: &Ui, item: &Item) -> u64 {
+    let Some(task) = &item.task else { return 0 };
+    let elapsed = task.started.elapsed();
+    let next = Duration::from_secs(elapsed.as_secs() + 1);
+    ui.ctx().request_repaint_after(next - elapsed);
+    elapsed.as_secs()
+}
 
 /// Everything there is to say about one download after its review.
 pub fn details(ui: &mut Ui, item: &Item, p: &Progress) {
@@ -20,9 +30,7 @@ pub fn details(ui: &mut Ui, item: &Item, p: &Progress) {
             note(ui, Tone::Danger, &activity_text(p), None);
         }
         Phase::Finding => {
-            let started =
-                item.task.as_ref().map(|t| t.started.elapsed().as_secs());
-            let waited = started.unwrap_or(0);
+            let waited = elapsed_seconds(ui, item);
             ui.label(format!("◐ {} · {waited} s", activity_text(p)));
             if waited >= 30 && matches!(p.activity, Activity::Finding) {
                 let text =

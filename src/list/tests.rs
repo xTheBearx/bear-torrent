@@ -11,7 +11,7 @@ fn a_stalled_writer_does_not_block_ui_updates_or_removal() {
     let store = Store {
         files: Files(dir.path().into()),
         requests,
-        warning: Arc::default(),
+        warning: watch::channel(None).1,
     };
     let mut item = Item::fake(1, Phase::Active, false);
     item.sync(Some(&store), false).unwrap();
@@ -131,6 +131,7 @@ fn the_list_survives_a_restart() {
 fn a_successful_write_cannot_hide_another_hash_waiting_for_retry() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().into()).unwrap();
+    let mut warnings = store.warnings();
     // Block just one destination with a directory, even on a writable disk.
     let blocked = store.files.details(&format!("{:040x}", 1));
     fs::create_dir(&blocked).unwrap();
@@ -142,11 +143,16 @@ fn a_successful_write_cannot_hide_another_hash_waiting_for_retry() {
         .unwrap();
     assert!(store.flush().is_err());
     assert!(store.warning().is_some());
+    assert!(warnings.has_changed().unwrap());
+    assert!(warnings.borrow_and_update().is_some());
     assert!(store.files.details(&format!("{:040x}", 2)).is_file());
     fs::remove_dir(blocked).unwrap();
     store.flush().unwrap();
     assert!(store.warning().is_none());
+    assert!(warnings.has_changed().unwrap());
+    assert!(warnings.borrow_and_update().is_none());
     let restored = store.load();
+    assert!(!warnings.has_changed().unwrap());
     assert_eq!(restored.len(), 2);
     assert!(restored[0].should_go_on());
     assert!(!restored[1].should_go_on());

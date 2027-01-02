@@ -34,6 +34,7 @@ mod help;
 mod keys;
 mod lifecycle;
 mod preferences;
+mod redraw;
 mod release;
 #[cfg(test)]
 mod review_regression;

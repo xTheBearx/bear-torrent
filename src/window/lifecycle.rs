@@ -54,6 +54,7 @@ impl Client {
         data: Option<PathBuf>,
         ctx: &egui::Context,
     ) {
+        redraw::on_change(ctx, self.engine.network());
         if let Some(directory) = data.as_ref() {
             diagnostics::start(directory.clone());
         }
@@ -69,6 +70,7 @@ impl Client {
         restored: Restored,
         ctx: &egui::Context,
     ) {
+        redraw::on_change(ctx, store.warnings());
         self.store = Some(store);
         self.items = restored.items;
         if let Some(error) = restored.first_error {
