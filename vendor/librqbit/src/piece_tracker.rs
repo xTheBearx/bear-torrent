@@ -79,6 +79,9 @@ where
 pub struct PieceTracker {
     chunks: ChunkTracker,
     inflight: HashMap<ValidPieceIndex, InflightPiece>,
+    // Bear Torrent patch: pieces that arrived whole and are being checked. They are
+    // neither queued nor in flight, so pausing has to queue them again too.
+    checking: HashSet<ValidPieceIndex>,
 }
 
 impl PieceTracker {
@@ -89,6 +92,7 @@ impl PieceTracker {
         Self {
             chunks,
             inflight: HashMap::new(),
+            checking: HashSet::new(),
         }
     }
 
@@ -103,7 +107,7 @@ impl PieceTracker {
     /// need to be put back in the queue so they can be re-downloaded on resume.
     pub fn into_chunks(mut self) -> ChunkTracker {
         // Requeue all in-flight pieces so they'll be re-downloaded on resume
-        for piece in self.inflight.into_keys() {
+        for piece in self.inflight.into_keys().chain(self.checking) {
             self.chunks.mark_piece_broken_if_not_have(piece);
         }
         self.chunks
@@ -136,6 +140,7 @@ impl PieceTracker {
         for piece in &mut req.priority_pieces {
             if !self.chunks.is_piece_have(piece)
                 && !self.inflight.contains_key(&piece)
+                && !self.checking.contains(&piece)
                 && (req.peer_has_piece)(piece)
             {
                 return self.reserve_piece(piece, req.peer);
@@ -226,16 +231,19 @@ impl PieceTracker {
     /// and then call `mark_piece_hash_ok` or `mark_piece_hash_failed`.
     pub fn take_inflight(&mut self, piece: ValidPieceIndex) -> Option<Duration> {
         let inflight = self.inflight.remove(&piece)?;
+        self.checking.insert(piece);
         Some(inflight.started.elapsed())
     }
 
     /// Mark piece as downloaded after successful hash verification.
     pub fn mark_piece_hash_ok(&mut self, piece: ValidPieceIndex) {
+        self.checking.remove(&piece);
         self.chunks.mark_piece_downloaded(piece);
     }
 
     /// Mark piece as failed after hash verification failure - requeues the piece.
     pub fn mark_piece_hash_failed(&mut self, piece: ValidPieceIndex) {
+        self.checking.remove(&piece);
         self.chunks.mark_piece_broken_if_not_have(piece);
     }
 
@@ -593,6 +601,31 @@ mod tests {
         // Verify peer A's pieces are no longer in-flight
         assert!(!tracker.is_inflight(piece_a1));
         assert!(!tracker.is_inflight(piece_a2));
+    }
+
+    #[test]
+    fn test_into_chunks_requeues_pieces_being_checked() {
+        let mut tracker = PieceTracker::new(make_test_chunk_tracker(5));
+        let file_infos = make_test_file_infos(5);
+        let file_priorities = make_default_file_priorities(&file_infos);
+        let next = |tracker: &mut PieceTracker| match tracker.acquire_piece(AcquireRequest {
+            peer: peer(1),
+            peer_avg_time: None,
+            priority_pieces: std::iter::empty(),
+            file_priorities: &file_priorities,
+            file_infos: &file_infos,
+            peer_has_piece: |_| true,
+            can_steal: |_| true,
+        }) {
+            AcquireResult::Reserved(p) => p,
+            _ => panic!("expected a piece"),
+        };
+
+        let checked = next(&mut tracker);
+        tracker.take_inflight(checked);
+        // A pause while the check runs must not lose the piece.
+        let mut resumed = PieceTracker::new(tracker.into_chunks());
+        assert_eq!(next(&mut resumed), checked);
     }
 
     #[test]

@@ -382,6 +382,53 @@ async fn speed_limits_apply_and_can_change() -> Result<()> {
     Ok(())
 }
 
+async fn pause_often(
+    control: &mpsc::UnboundedSender<Action>,
+    updates: &mut watch::Receiver<Progress>,
+) -> Result<()> {
+    updates.wait_for(|p| p.phase() == Phase::Review).await?;
+    control.send(Action::Begin(HashSet::new()))?;
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        control.send(Action::Pause)?;
+        updates.wait_for(|p| p.phase() == Phase::Paused).await?;
+        control.send(Action::Resume)?;
+        updates.wait_for(|p| p.phase() != Phase::Paused).await?;
+    }
+    Ok(())
+}
+
+/// Pieces are checked while more arrive, so a pause can land in the middle of
+/// a check. No piece may be lost to that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn pausing_over_and_over_loses_no_piece() -> Result<()> {
+    let src = tempfile::tempdir()?;
+    let folder = src.path().join("big");
+    fs::create_dir(&folder)?;
+    let bytes = pattern(6_000_000, 11);
+    fs::write(folder.join("x"), &bytes)?;
+    fs::write(folder.join("y"), "small")?;
+    let (input, addr, server) = share(&folder, 32_768).await?;
+    let dst = tempfile::tempdir()?;
+    let limits = Limits {
+        down: NonZeroU32::new(1_500_000),
+        up: None,
+    };
+    let engine = Engine::new(limits, Allow::Any, true);
+    let (control, rx) = mpsc::unbounded_channel();
+    let (tx, mut updates) = watch::channel(Progress::default());
+    let commands = pause_often(&control, &mut updates);
+    let work = run(&engine, job(&input, dst.path(), false, addr), rx, &tx);
+    let (finished, _) = tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::try_join!(work, commands)
+    })
+    .await??;
+    assert_eq!(finished, End::Complete);
+    assert_eq!(fs::read(dst.path().join("big").join("x"))?, bytes);
+    server.stop().await;
+    Ok(())
+}
+
 async fn told(steps: &[(Phase, bool)]) -> Option<News> {
     let (tx, rx) = watch::channel(Progress::default());
     let news = Arc::new(std::sync::Mutex::new(None));

@@ -194,6 +194,9 @@ pub struct TorrentStateLive {
     stats: AtomicStats,
     lengths: Lengths,
 
+    // Bear Torrent patch.
+    verifiers: Arc<Semaphore>,
+
     // Limits how many active (occupying network resources) peers there are at a moment in time.
     peer_semaphore: Arc<Semaphore>,
 
@@ -304,6 +307,7 @@ impl TorrentStateLive {
                 .map(|_| RwLock::new(()))
                 .collect(),
             disk_pace: Default::default(),
+            verifiers: Arc::new(Semaphore::new(BACKGROUND_CHECKS)),
             lengths,
             ratelimit_upload_tx,
             ratelimits,
@@ -1026,6 +1030,122 @@ impl PeerFlowControl {
 
 // All peer state that would never be used by other actors should pe put here.
 // This state tracks a live peer.
+/// Bear Torrent patch: how many finished pieces may be checked away from their peers at
+/// once. Beyond this the peer that completed a piece checks it itself, which slows it to
+/// the speed the disk and processor can check.
+const BACKGROUND_CHECKS: usize = 2;
+
+/// Bear Torrent patch: reading back and hashing a piece takes long enough that a peer
+/// waiting for it receives nothing, so it happens on another thread where one is free.
+fn verify_in_background(
+    state: &Arc<TorrentStateLive>,
+    addr: PeerHandle,
+    counters: &Arc<AtomicPeerCounters>,
+    piece: ValidPieceIndex,
+    download_time: Duration,
+) {
+    match state.verifiers.clone().try_acquire_owned() {
+        Ok(permit) => {
+            let (state, counters) = (state.clone(), counters.clone());
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                verify_piece(&state, addr, &counters, piece, download_time);
+            });
+        }
+        Err(_) => state.shared.spawner.block_in_place(|| {
+            verify_piece(state, addr, counters, piece, download_time);
+        }),
+    }
+}
+
+/// Checks a piece that arrived whole and records the result. The torrent may have been
+/// paused meanwhile, in which case the piece was already queued again.
+fn verify_piece(
+    state: &Arc<TorrentStateLive>,
+    addr: PeerHandle,
+    counters: &AtomicPeerCounters,
+    piece: ValidPieceIndex,
+    download_time: Duration,
+) {
+    let checked = state.file_ops().check_piece(piece);
+    if let Err(e) = record_piece(state, addr, counters, piece, download_time, checked) {
+        debug!("piece={piece} could not be recorded: {e:#}");
+    }
+}
+
+fn record_piece(
+    state: &Arc<TorrentStateLive>,
+    addr: PeerHandle,
+    counters: &AtomicPeerCounters,
+    piece: ValidPieceIndex,
+    download_time: Duration,
+    checked: anyhow::Result<bool>,
+) -> anyhow::Result<()> {
+    if !matches!(checked, Ok(true)) {
+        state
+            .lock_write("mark_piece_broken")
+            .get_pieces_mut()?
+            .mark_piece_hash_failed(piece);
+        state.new_pieces_notify.notify_waiters();
+        warn!(
+            id = state.shared.id,
+            info_hash = ?state.shared.info_hash,
+            ?addr,
+            "checksum for piece={piece} did not validate. disconnecting peer."
+        );
+        let reason = match checked {
+            Err(e) => e.context(format!("error checking piece={piece}")),
+            Ok(_) => anyhow::anyhow!("i am probably a bogus peer. dying."),
+        };
+        state.peers.with_live(addr, |live| {
+            let _ = live
+                .tx
+                .send(WriterRequest::Disconnect(Err(reason)));
+        });
+        return Ok(());
+    }
+
+    state
+        .lock_write("mark_piece_downloaded")
+        .get_pieces_mut()?
+        .mark_piece_hash_ok(piece);
+
+    // Global piece counters.
+    let piece_len = state.lengths.piece_length(piece) as u64;
+    state
+        .stats
+        .downloaded_and_checked_bytes
+        // This counter is used to compute "is_finished", so using
+        // stronger ordering.
+        .fetch_add(piece_len, Ordering::Release);
+    state
+        .stats
+        .downloaded_and_checked_pieces
+        // This counter is used to compute "is_finished", so using
+        // stronger ordering.
+        .fetch_add(1, Ordering::Release);
+    state
+        .stats
+        .have_bytes
+        .fetch_add(piece_len, Ordering::Relaxed);
+    #[allow(clippy::cast_possible_truncation)]
+    state.stats.total_piece_download_ms.fetch_add(
+        download_time.as_millis() as u64,
+        Ordering::Relaxed,
+    );
+
+    // Per-peer piece counters.
+    counters.on_piece_completed(piece_len, download_time);
+    state.peers.reset_peer_backoff(addr);
+
+    trace!(piece = piece.get(), "successfully downloaded and verified");
+
+    state.on_piece_completed(piece)?;
+
+    state.transmit_haves(piece);
+    Ok(())
+}
+
 struct PeerHandler {
     state: Arc<TorrentStateLive>,
     counters: Arc<AtomicPeerCounters>,
@@ -1850,13 +1970,12 @@ impl PeerHandler {
             .fetch_add(piece.len() as u64, Ordering::Relaxed);
 
         fn write_to_disk(
-            state: &TorrentStateLive,
+            state: &Arc<TorrentStateLive>,
             addr: PeerHandle,
-            counters: &AtomicPeerCounters,
+            counters: &Arc<AtomicPeerCounters>,
             piece: &Piece<ByteBuf<'_>>,
             chunk_info: &ChunkInfo,
         ) -> anyhow::Result<()> {
-            let index = piece.index;
 
             // If someone stole the piece by now, ignore it.
             // However if they didn't, don't let them steal it while we are writing.
@@ -1953,75 +2072,15 @@ impl PeerHandler {
             // It shouldn't impact perf anyway, but dropping just in case.
             drop(ppl_guard);
 
-            let full_piece_download_time = match full_piece_download_time {
-                Some(t) => t,
-                None => return Ok(()),
-            };
-
-            // Bear Torrent patch: reading back and hashing a whole piece takes long
-            // enough to hand the worker over every time.
-            match state
-                .shared
-                .spawner
-                .block_in_place(|| state.file_ops().check_piece(chunk_info.piece_index))
-                .with_context(|| format!("error checking piece={index}"))?
-            {
-                true => {
-                    {
-                        let mut g = state.lock_write("mark_piece_downloaded");
-                        g.get_pieces_mut()?
-                            .mark_piece_hash_ok(chunk_info.piece_index);
-                    }
-
-                    // Global piece counters.
-                    let piece_len = state.lengths.piece_length(chunk_info.piece_index) as u64;
-                    state
-                        .stats
-                        .downloaded_and_checked_bytes
-                        // This counter is used to compute "is_finished", so using
-                        // stronger ordering.
-                        .fetch_add(piece_len, Ordering::Release);
-                    state
-                        .stats
-                        .downloaded_and_checked_pieces
-                        // This counter is used to compute "is_finished", so using
-                        // stronger ordering.
-                        .fetch_add(1, Ordering::Release);
-                    state
-                        .stats
-                        .have_bytes
-                        .fetch_add(piece_len, Ordering::Relaxed);
-                    #[allow(clippy::cast_possible_truncation)]
-                    state.stats.total_piece_download_ms.fetch_add(
-                        full_piece_download_time.as_millis() as u64,
-                        Ordering::Relaxed,
-                    );
-
-                    // Per-peer piece counters.
-                    counters.on_piece_completed(piece_len, full_piece_download_time);
-                    state.peers.reset_peer_backoff(addr);
-
-                    trace!(piece = index, "successfully downloaded and verified");
-
-                    state.on_piece_completed(chunk_info.piece_index)?;
-
-                    state.transmit_haves(chunk_info.piece_index);
-                }
-                false => {
-                    warn!(
-                        id = state.shared.id,
-                        info_hash = ?state.shared.info_hash,
-                        ?addr,
-                        "checksum for piece={} did not validate. disconnecting peer.", index
-                    );
-                    state
-                        .lock_write("mark_piece_broken")
-                        .get_pieces_mut()?
-                        .mark_piece_hash_failed(chunk_info.piece_index);
-                    state.new_pieces_notify.notify_waiters();
-                    anyhow::bail!("i am probably a bogus peer. dying.")
-                }
-            };
+            if let Some(download_time) = full_piece_download_time {
+                verify_in_background(
+                    state,
+                    addr,
+                    counters,
+                    chunk_info.piece_index,
+                    download_time,
+                );
+            }
             Ok(())
         }
 
