@@ -43,6 +43,10 @@ winresource = "0.1"
 name = "presentation"
 path = "integration/presentation.rs"
 
+[[test]]
+name = "disk_pace"
+path = "integration/disk_pace.rs"
+
 # AppKit's event loop has to be created on the process's main thread.
 [[test]]
 name = "macos-open"

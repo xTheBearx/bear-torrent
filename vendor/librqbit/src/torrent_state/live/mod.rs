@@ -39,6 +39,7 @@
 // > so don't lock them both at the same time at all, or at the worst lock them in the
 // > same order (peers one first, then the global one).
 
+mod disk_pace;
 pub mod peer;
 pub mod peers;
 pub mod stats;
@@ -187,6 +188,8 @@ pub struct TorrentStateLive {
     pub(crate) files: FileStorage,
 
     per_piece_locks: Vec<RwLock<()>>,
+    // Bear Torrent patch.
+    disk_pace: disk_pace::DiskPace,
 
     stats: AtomicStats,
     lengths: Lengths,
@@ -300,6 +303,7 @@ impl TorrentStateLive {
             per_piece_locks: (0..lengths.total_pieces())
                 .map(|_| RwLock::new(()))
                 .collect(),
+            disk_pace: Default::default(),
             lengths,
             ratelimit_upload_tx,
             ratelimits,
@@ -1894,7 +1898,19 @@ impl PeerHandler {
             //
 
             if !cfg!(feature = "_disable_disk_write_net_benchmark") {
-                match state.file_ops().write_chunk(addr, piece, chunk_info) {
+                // Bear Torrent patch: hand the worker over only for a slow disk.
+                let write = || {
+                    let started = Instant::now();
+                    let written = state.file_ops().write_chunk(addr, piece, chunk_info);
+                    state.disk_pace.wrote(started.elapsed());
+                    written
+                };
+                let written = if state.disk_pace.is_slow() {
+                    state.shared.spawner.block_in_place(write)
+                } else {
+                    write()
+                };
+                match written {
                     Ok(()) => {}
                     Err(e) => {
                         error!(
@@ -1942,9 +1958,12 @@ impl PeerHandler {
                 None => return Ok(()),
             };
 
+            // Bear Torrent patch: reading back and hashing a whole piece takes long
+            // enough to hand the worker over every time.
             match state
-                .file_ops()
-                .check_piece(chunk_info.piece_index)
+                .shared
+                .spawner
+                .block_in_place(|| state.file_ops().check_piece(chunk_info.piece_index))
                 .with_context(|| format!("error checking piece={index}"))?
             {
                 true => {
@@ -2006,13 +2025,11 @@ impl PeerHandler {
             Ok(())
         }
 
-        self.state
-            .shared
-            .spawner
-            .block_in_place_with_semaphore(|| {
-                write_to_disk(&self.state, self.addr, &self.counters, &piece, &chunk_info)
-            })
-            .await
+        // Bear Torrent patch: the same limit on concurrent disk work as before. It is
+        // waited for before writing, so nothing can be cancelled half way.
+        let permits = self.state.shared.spawner.semaphore();
+        let _permit = permits.acquire().await?;
+        write_to_disk(&self.state, self.addr, &self.counters, &piece, &chunk_info)
             .with_context(|| format!("error processing received chunk {chunk_info:?}"))?;
 
         Ok(())

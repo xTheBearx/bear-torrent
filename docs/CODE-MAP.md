@@ -37,6 +37,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `integration/check-dependencies.py` | Look for known security problems in the libraries Bear Torrent uses. |
 | `integration/check.py` | Run the same checks locally from any directory. |
 | `integration/code_map.py` | Write the list of source files at the end of docs/CODE-MAP.md. |
+| `integration/disk_pace.rs` | Runs the tests of one engine patch. |
 | `integration/install.ps1` | Install Bear Torrent and register Windows handlers for the current user. |
 | `integration/install.sh` | Install Bear Torrent and register desktop handlers for the current user. |
 | `integration/presentation.rs` | Check the exact decision used by the desktop renderer before a swap. |
