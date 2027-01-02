@@ -162,6 +162,13 @@ impl CreationContext<'_> {
 
 /// Implement this trait to write apps that can be compiled for both web/wasm and desktop/native using [`eframe`](https://github.com/emilk/egui/tree/main/crates/eframe).
 pub trait App {
+    /// Bear PDF and Bear Torrent patch. Opt into skipping identical Glow
+    /// presentations during passive motion. Only for applications whose
+    /// entire window is painted through egui, without direct GL drawing.
+    fn reuse_pointer_frames(&self) -> bool {
+        false
+    }
+
     /// Called once before each call to [`Self::ui`],
     /// and additionally also called when the UI is hidden, but [`egui::Context::request_repaint`] was called.
     ///

@@ -92,6 +92,10 @@ struct WinitAppWrapper<T: WinitApp> {
     /// Windows we asked to redraw, and when to give up waiting for their `RedrawRequested`.
     windows_redraw_deadlines: HashMap<WindowId, Instant>,
 
+    // Bear PDF and Bear Torrent patch. X11 folds Expose and deliberate
+    // requests into one RedrawRequested. Keep passive frames separate.
+    pointer_redraw: Option<WindowId>,
+
     winit_app: T,
     return_result: Result<(), crate::Error>,
     run_and_return: bool,
@@ -101,11 +105,20 @@ struct WinitAppWrapper<T: WinitApp> {
     dispatch_timers_before_paint: bool,
 }
 
+fn is_x11(window: &winit::window::Window) -> bool {
+    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    matches!(
+        window.window_handle().map(|handle| handle.as_raw()),
+        Ok(RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_))
+    )
+}
+
 impl<T: WinitApp> WinitAppWrapper<T> {
     fn new(winit_app: T, run_and_return: bool, dispatch_timers_before_paint: bool) -> Self {
         Self {
             windows_next_repaint_times: HashMap::default(),
             windows_redraw_deadlines: HashMap::default(),
+            pointer_redraw: None,
             winit_app,
             return_result: Ok(()),
             run_and_return,
@@ -224,8 +237,18 @@ impl<T: WinitApp> WinitAppWrapper<T> {
                     // never be processed. We collect these windows to paint them
                     // directly below.
                     // See: https://github.com/emilk/egui/issues/5229
+                    if self.pointer_redraw == Some(*window_id) {
+                        self.pointer_redraw = None;
+                    }
                     if is_invisible_or_minimized(&window) {
                         invisible_window_ids.push(*window_id);
+                    } else if is_x11(&window)
+                        && !self.windows_redraw_deadlines.contains_key(window_id)
+                        && self.winit_app.defer_pointer_redraw(*window_id)
+                    {
+                        // Drain the rest of the input batch first, including
+                        // any native damage. Wayland keeps compositor pacing.
+                        self.pointer_redraw = Some(*window_id);
                     } else {
                         log::trace!("request_redraw for {window_id:?}");
                         // Don't switch to `ControlFlow::Poll` here. `request_redraw`
@@ -307,7 +330,19 @@ impl<T: WinitApp> WinitAppWrapper<T> {
 }
 
 impl<T: WinitApp> ApplicationHandler<UserEvent> for WinitAppWrapper<T> {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(id) = self.pointer_redraw.take() {
+            event_loop_context::with_event_loop_context(event_loop, || {
+                let result = self
+                    .winit_app
+                    .run_ui_and_paint(event_loop, id, PassMode::Full);
+                self.handle_event_result(event_loop, result);
+            });
+        }
+    }
+
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.pointer_redraw = None;
         profiling::scope!("Event::Suspended");
 
         event_loop_context::with_event_loop_context(event_loop, move || {
@@ -437,7 +472,15 @@ impl<T: WinitApp> ApplicationHandler<UserEvent> for WinitAppWrapper<T> {
         event_loop_context::with_event_loop_context(event_loop, move || {
             let event_result = match event {
                 winit::event::WindowEvent::RedrawRequested => {
-                    self.windows_redraw_deadlines.remove(&window_id);
+                    // Bear PDF and Bear Torrent patch. Native exposure.
+                    if self.pointer_redraw == Some(window_id) {
+                        self.pointer_redraw = None;
+                    }
+                    if self.windows_redraw_deadlines.remove(&window_id).is_none()
+                        || self.winit_app.window(window_id).is_some_and(|w| is_x11(&w))
+                    {
+                        self.winit_app.invalidate_surface();
+                    }
                     self.winit_app
                         .run_ui_and_paint(event_loop, window_id, PassMode::Full)
                 }

@@ -226,6 +226,10 @@ impl Client {
 }
 
 impl eframe::App for Client {
+    fn reuse_pointer_frames(&self) -> bool {
+        true
+    }
+
     fn raw_input_hook(
         &mut self,
         _: &egui::Context,

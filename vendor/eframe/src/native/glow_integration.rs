@@ -72,6 +72,9 @@ struct GlowWinitRunning<'app> {
     integration: EpiIntegration,
     app: Box<dyn 'app + App>,
 
+    // Bear PDF and Bear Torrent patch. Only used for single-window Glow.
+    history: super::present::History,
+
     // These needs to be shared with the immediate viewport renderer, hence the Rc/Arc/RefCells:
     glutin: Rc<RefCell<GlutinWindowContext>>,
 
@@ -468,11 +471,39 @@ impl<'app> GlowWinitApp<'app> {
             painter,
             pending_deltas: Default::default(),
             warned_about_opaque_surface: false,
+            history: Default::default(),
         }))
     }
 }
 
 impl WinitApp for GlowWinitApp<'_> {
+    fn invalidate_surface(&mut self) {
+        if let Some(running) = &mut self.running {
+            running.history.invalidate();
+        }
+    }
+
+    fn defer_pointer_redraw(&self, id: WindowId) -> bool {
+        let Some(running) = &self.running else {
+            return false;
+        };
+        let glutin = running.glutin.borrow();
+        if glutin.viewports.len() != 1
+            || glutin.viewport_from_window.get(&id) != Some(&ViewportId::ROOT)
+        {
+            return false;
+        }
+        glutin.viewports[&ViewportId::ROOT]
+            .egui_winit
+            .as_ref()
+            .is_some_and(|input| {
+                running.history.can_defer(
+                    &input.egui_input().events,
+                    input.is_any_pointer_button_down(),
+                )
+            })
+    }
+
     fn egui_ctx(&self) -> Option<&egui::Context> {
         self.running.as_ref().map(|r| &r.integration.egui_ctx)
     }
@@ -540,6 +571,7 @@ impl WinitApp for GlowWinitApp<'_> {
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) -> crate::Result<EventResult> {
+        self.invalidate_surface();
         log::debug!("Event::Resumed");
 
         let running = if let Some(running) = &mut self.running {
@@ -559,6 +591,7 @@ impl WinitApp for GlowWinitApp<'_> {
 
     fn suspended(&mut self, _: &ActiveEventLoop) -> crate::Result<EventResult> {
         if let Some(running) = &mut self.running {
+            running.history.invalidate();
             running.glutin.borrow_mut().on_suspend()?;
         }
         Ok(EventResult::Save)
@@ -713,6 +746,7 @@ impl GlowWinitRunning<'_> {
         };
 
         if !show_ui {
+            self.history.invalidate();
             // Nothing will be shown, so we run no egui pass at all.
             // That way all ui state is left untouched, and is still there
             // when this viewport becomes visible again.
@@ -772,7 +806,18 @@ impl GlowWinitRunning<'_> {
             .clear_color(&self.integration.egui_ctx.global_style().visuals);
 
         let has_many_viewports = self.glutin.borrow().viewports.len() > 1;
-        let clear_before_update = !has_many_viewports; // HACK: for some reason, an early clear doesn't "take" on Mac with multiple viewports.
+        // Bear PDF and Bear Torrent patch. Keep the previous front buffer
+        // intact and defer clearing until we know that we need to paint.
+        let reuse = self.app.reuse_pointer_frames()
+            && viewport_id == ViewportId::ROOT
+            && is_visible
+            && !has_many_viewports;
+        let passive = reuse
+            && self.history.passive(
+                &raw_input.events,
+                self.integration.egui_ctx.input(|i| i.pointer.any_down()),
+            );
+        let clear_before_update = !reuse && !has_many_viewports; // HACK: for some reason, an early clear doesn't "take" on Mac with multiple viewports.
 
         if is_visible && clear_before_update {
             // clear before we call update, so users can paint between clear-color and egui windows:
@@ -828,6 +873,7 @@ impl GlowWinitRunning<'_> {
             glutin,
             painter,
             pending_deltas,
+            history,
             warned_about_opaque_surface,
             ..
         } = self;
@@ -874,11 +920,26 @@ impl GlowWinitRunning<'_> {
         let gl_surface = viewport.gl_surface.as_ref().unwrap();
         let egui_winit = viewport.egui_winit.as_mut().unwrap();
 
+        let reusable = reuse
+            && viewport_output.len() == 1
+            && viewport.actions_requested.is_empty()
+            && platform_output.embedded_views.is_empty();
+        if !reusable {
+            history.invalidate();
+        }
         egui_winit.handle_platform_output_with_event_loop(&window, event_loop, platform_output);
 
-        if is_visible {
-            let clipped_primitives = integration.egui_ctx.tessellate(shapes, pixels_per_point);
-
+        // Deliver all platform output even when every mesh is identical.
+        // A texture upload or free always runs through the painter.
+        let surface = super::present::Surface {
+            size: window.inner_size().into(),
+            pixels_per_point,
+            clear_color,
+        };
+        let frame = is_visible.then(|| integration.egui_ctx.tessellate(shapes, pixels_per_point));
+        if let Some(clipped_primitives) = frame
+            && !(passive && history.unchanged(surface, &clipped_primitives, pending_deltas))
+        {
             {
                 // We may need to switch contexts again, because of immediate viewports:
                 frame_timer.pause();
@@ -892,7 +953,7 @@ impl GlowWinitRunning<'_> {
                 frame_timer.resume();
             }
 
-            let screen_size_in_pixels: [u32; 2] = window.inner_size().into();
+            let screen_size_in_pixels = surface.size;
 
             if !clear_before_update {
                 painter.clear(screen_size_in_pixels, clear_color);
@@ -966,6 +1027,9 @@ impl GlowWinitRunning<'_> {
                 // egui-wgpu does the same. A no-op on other platforms.
                 window.pre_present_notify();
                 gl_surface.swap_buffers(context)?;
+                if reusable {
+                    history.presented(surface, clipped_primitives);
+                }
                 frame_timer.resume();
             }
 
@@ -1001,6 +1065,18 @@ impl GlowWinitRunning<'_> {
         window_id: WindowId,
         event: &winit::event::WindowEvent,
     ) -> EventResult {
+        // Size, scale, occlusion and focus can change independently of
+        // the meshes. Other input always starts a fresh presentation.
+        use winit::event::WindowEvent;
+        // X11 may report the two raw axes alongside the absolute position.
+        if !matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::CursorEntered { .. }
+                | WindowEvent::AxisMotion { .. }
+        ) {
+            self.history.invalidate();
+        }
         let mut glutin = self.glutin.borrow_mut();
         let viewport_id = glutin.viewport_from_window.get(&window_id).copied();
 

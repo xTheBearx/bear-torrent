@@ -110,6 +110,14 @@ impl From<accesskit_winit::Event> for UserEvent {
 }
 
 pub trait WinitApp {
+    // Bear PDF and Bear Torrent patch. An unsolicited redraw can indicate
+    // system damage, even if the window geometry has not changed.
+    fn invalidate_surface(&mut self) {}
+
+    fn defer_pointer_redraw(&self, _id: WindowId) -> bool {
+        false
+    }
+
     fn egui_ctx(&self) -> Option<&egui::Context>;
 
     fn window(&self, window_id: WindowId) -> Option<Arc<Window>>;

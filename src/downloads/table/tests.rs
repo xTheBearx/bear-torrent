@@ -6,6 +6,8 @@ use egui::{Event, PointerButton};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+mod pointer;
+
 fn pointer_events(button: PointerButton, x: f32) -> [Event; 3] {
     let pos = egui::pos2(x, DOWNLOAD_ROW / 2.);
     let click = |pressed| Event::PointerButton {

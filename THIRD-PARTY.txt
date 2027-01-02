@@ -435,7 +435,7 @@ dyn-clone 1.0.20
 ecolor 0.38.1
     MIT OR Apache-2.0
     https://github.com/emilk/egui
-eframe 0.38.1
+eframe 0.38.1 (modified by Bear Torrent, in vendor/)
     MIT OR Apache-2.0
     https://github.com/emilk/egui/tree/main/crates/eframe
 egui 0.38.1
@@ -1565,7 +1565,7 @@ zune-jpeg 0.5.19
 Licence texts
 ========================================================================
 
---- For accesskit 0.25.2, dispatch2 0.3.1, ecolor 0.38.1, eframe 0.38.1, egui 0.38.1, egui-wgpu 0.38.1, egui-winit 0.38.1, egui_glow 0.38.1, emath 0.38.1, epaint 0.38.1, librqbit 9.1.0, librqbit-bencode 9.1.0, librqbit-buffers 9.1.0, librqbit-clone-to-owned 9.1.0, librqbit-core 9.1.0, librqbit-dht 9.1.0, librqbit-lsd 9.1.0, librqbit-peer-protocol 9.1.0, librqbit-sha1-wrapper 9.1.0, librqbit-tracker-comms 9.1.0, librqbit-upnp 9.1.0, librqbit-utp 0.7.0, mac-notification-sys 0.6.16, objc2-app-kit 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-io-surface 0.3.2, objc2-uniform-type-identifiers 0.3.2, profiling 1.0.18
+--- For accesskit 0.25.2, dispatch2 0.3.1, ecolor 0.38.1, egui 0.38.1, egui-wgpu 0.38.1, egui-winit 0.38.1, egui_glow 0.38.1, emath 0.38.1, epaint 0.38.1, librqbit 9.1.0, librqbit-bencode 9.1.0, librqbit-buffers 9.1.0, librqbit-clone-to-owned 9.1.0, librqbit-core 9.1.0, librqbit-dht 9.1.0, librqbit-lsd 9.1.0, librqbit-peer-protocol 9.1.0, librqbit-sha1-wrapper 9.1.0, librqbit-tracker-comms 9.1.0, librqbit-upnp 9.1.0, librqbit-utp 0.7.0, mac-notification-sys 0.6.16, objc2-app-kit 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-io-surface 0.3.2, objc2-uniform-type-identifiers 0.3.2, profiling 1.0.18
 
 Copyright 2021 Igor Katson
 
@@ -5536,6 +5536,34 @@ Copyright © 2017-2018 Arm Limited
 and labelled as such in comments in the individual source files. All
 have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
+
+--- For eframe 0.38.1
+
+Copyright (c) 2018-2021 Emil Ernerfeldt <emil.ernerfeldt@gmail.com>
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 --- For either 1.19.0, itertools 0.15.0, petgraph 0.8.3, serde_with 3.25.0, serde_with_macros 3.25.0
 

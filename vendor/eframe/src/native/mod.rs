@@ -15,5 +15,9 @@ pub(crate) mod winit_integration;
 #[cfg(feature = "glow")]
 mod glow_integration;
 
+// Bear PDF and Bear Torrent patch.
+#[cfg(feature = "glow")]
+mod present;
+
 #[cfg(feature = "wgpu_no_default_features")]
 mod wgpu_integration;

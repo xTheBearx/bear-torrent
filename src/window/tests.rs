@@ -72,6 +72,7 @@ async fn opening_a_link_requires_confirmation() {
 #[tokio::test]
 async fn every_page_and_state_can_be_shown() {
     let mut client = client(None, &[]);
+    assert!(eframe::App::reuse_pointer_frames(&client));
     use Phase::*;
     let phases = [Finding, Review, Active, Paused, Complete, Stopped, Failed];
     for (id, phase) in (1..).zip(phases) {

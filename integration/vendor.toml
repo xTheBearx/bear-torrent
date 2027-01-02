@@ -48,3 +48,10 @@ repository = "https://github.com/ikatson/librqbit-utp"
 library_tests = false
 published_sha256 = "443c12d6861c22fcf979fc59694f12621d7db85b5a7efd742dec34d6be24315c"
 sha256 = "40a97743e5d818b7160bdb6d6dbd67819a9ca80216ff38cb970703993303f430"
+
+[eframe]
+version = "0.38.1"
+repository = "https://github.com/emilk/egui/tree/main/crates/eframe"
+library_tests = false
+published_sha256 = "c1445d1f059696f51bebcac59e262ecf80918341f50150a0ad37cd7bd21241ad"
+sha256 = "2198e14b0c65800a1a80634b22edde38f3413249aaf4401331d91f06d1a61a0d"
