@@ -241,11 +241,15 @@ impl<'a> Worker<'a> {
         self.monitor(lease, &mut download).await
     }
 
-    // Only a confirmed pause can sleep indefinitely. Initial verification
-    // must keep reporting until the pending pause takes effect. A fresh
-    // delay after resume avoids a burst of missed samples.
-    async fn wait_for_update(&mut self, state: State) -> bool {
+    // Verification must keep reporting until a pending pause takes effect.
+    // Start a fresh delay after resume to avoid a burst of missed samples.
+    async fn wait_for_update(
+        &mut self,
+        state: State,
+        paused_change: impl std::future::Future<Output = ()>,
+    ) -> bool {
         tokio::select! {
+            _ = paused_change, if matches!(state, State::Paused) => {},
             _ = tokio::time::sleep(SAMPLE_PERIOD),
                 if !matches!(state, State::Paused) => {},
             cmd = self.commands.recv() => match cmd {
@@ -279,7 +283,11 @@ impl<'a> Worker<'a> {
             if stats.finished && !self.job.seed {
                 return Ok(End::Complete);
             }
-            if !self.wait_for_update(stats.state).await {
+            // An in-flight disk error can still end a paused job.
+            let changed = async {
+                let _ = download.handle.wait_until_completed().await;
+            };
+            if !self.wait_for_update(stats.state, changed).await {
                 return Ok(End::Stopped);
             }
         }
@@ -304,6 +312,7 @@ impl<'a> Worker<'a> {
 mod tests {
     use super::*;
     use crate::{list::Item, network::Choice, transfer::Phase};
+    use std::future::pending;
     use tokio::time::timeout;
 
     fn worker<'a>(
@@ -321,14 +330,17 @@ mod tests {
         let (tx, _rx) = watch::channel(Progress::default());
         let (mut transfer, commands) = worker(&engine, &tx);
         transfer.paused = true;
-        let wait = transfer.wait_for_update(State::Paused);
+        let wait = transfer.wait_for_update(State::Paused, pending());
         assert!(timeout(SAMPLE_PERIOD * 2, wait).await.is_err());
+        let failure = transfer.wait_for_update(State::Paused, async {});
+        assert!(timeout(Duration::from_secs(3), failure).await.unwrap());
+        assert!(transfer.paused);
         commands.send(Action::Resume).unwrap();
-        let resumed = transfer.wait_for_update(State::Paused);
+        let resumed = transfer.wait_for_update(State::Paused, pending());
         assert!(timeout(Duration::from_secs(3), resumed).await.unwrap());
         assert!(!transfer.paused);
         drop(commands);
-        let stopped = transfer.wait_for_update(State::Paused);
+        let stopped = transfer.wait_for_update(State::Paused, pending());
         assert!(!timeout(Duration::from_secs(3), stopped).await.unwrap());
     }
 

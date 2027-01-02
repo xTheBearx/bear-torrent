@@ -85,8 +85,7 @@ impl Client {
                 safety::clean(&format!("{error:#}"))
             ));
         }
-        // A link from launch or another window takes precedence over
-        // the list.
+        // Links from launch or another window take priority over the list.
         if !self.items.is_empty()
             && self.source.is_empty()
             && self.page == Page::Add
