@@ -1,5 +1,6 @@
-Bear Torrent @VERSION@ adds signed update checks and safer Windows upgrades.
-From 0.6.0, choose **Help → Check for updates…** or install over your current copy.
+Bear Torrent @VERSION@ uses less CPU when you move the pointer over Downloads
+or leave transfers paused. From 0.6.1, choose **Help → Check for updates…**
+or install over your current copy.
 
 **Downloads wait for a VPN by default.** If you want to use a different connection, open **Settings → Connect through** and select **Any network, even without a VPN**.
 
@@ -18,17 +19,14 @@ On macOS, open the disk image and drag Bear Torrent to Applications. On Linux, o
 
 [Installation and browser setup](https://github.com/xTheBearx/bear-torrent/blob/v@VERSION@/README.md#installation-and-updates) · [SHA-256 checksums][checksums] · [Signature][signature]
 
-## What changed since 0.6.0
+## What changed since 0.6.1
 
-- **Updates** verify the publisher's signature on the download list and check
-  the selected package against it. New installs use this for future updates.
-- **Windows setup** checks a staged copy before replacing the installed app.
-  If the file is busy, close Bear Torrent and try again. Windows may still
-  warn about the self-signed certificate.
-- **Help** shows the version, architecture, release notes and certificate
-  fingerprint. You can cancel a download before installation starts.
-- **Your connection and transfers** keep their settings across an upgrade.
-  A paused download stays paused.
+- **Downloads** skips redraws when the pointer moves over unchanged
+  content. Long lists in the default order read just the visible rows.
+- **Scrolling** responds to each mouse wheel notch in one step.
+  Tooltips still appear when you rest the pointer on a row.
+- **Paused transfers** stop checking progress once the pause takes effect.
+  A pending disk error still appears if it arrives after the pause.
 
 Bear Torrent is distributed under the GNU GPL, version 3.
 
