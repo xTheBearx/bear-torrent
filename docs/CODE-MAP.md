@@ -77,6 +77,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `src/downloads/actions.rs` | Selection-wide commands. |
 | `src/downloads/details.rs` | The page for a single download. |
 | `src/downloads/presentation.rs` | Localized words and units stay on the window side of the transfer channel. |
+| `src/downloads/rows.rs` | Snapshot only the visible progress rows in the default download list. |
 | `src/downloads/sort.rs` | Stable, full-precision sorting independent of selection and layout. |
 | `src/downloads/table.rs` | Download table layout, painting and input handling. |
 | `src/downloads/table/header.rs` | The column titles, their widths, and the button that removes a row. |
@@ -125,6 +126,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `src/window/keys.rs` | Keyboard shortcuts, Esc and zoom. |
 | `src/window/lifecycle.rs` | Desktop jobs. |
 | `src/window/preferences.rs` | Read and write the window preferences. |
+| `src/window/redraw.rs` | Wake the window when a worker publishes a change. |
 | `src/window/release.rs` | Build and publisher details shared by About and Updates. |
 | `src/window/review_regression.rs` | Regression tests for review, progress and queue state in the window. |
 | `src/window/shutdown.rs` | Close only after the writer acknowledges the final snapshot or the user opts out. |
@@ -135,3 +137,5 @@ own descriptions. After adding, moving or redescribing a file, run
 | `src/window/updates/tests.rs` | Every stage of the dialog, without a connection. |
 | `src/window/view.rs` | Page rendering, menus, status and download review. |
 | `src/window/view/menus.rs` | Desktop navigation and application menu commands. |
+| `src/window/wheel.rs` | Apply discrete wheel notches without animating the download list. |
+| `src/window/wheel/tests.rs` | Verify discrete wheel distances, gesture routing and redraw deadlines. |

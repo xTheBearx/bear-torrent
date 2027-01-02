@@ -224,6 +224,8 @@ fn apply(style: &mut egui::Style, p: &Palette) {
     style.animation_time = 0.;
     style.interaction.selectable_labels = false;
     style.interaction.tooltip_delay = 0.5;
+    // Movement resets the delay. Checking velocity too would redraw.
+    style.interaction.show_tooltips_only_when_still = false;
 
     apply_colors(&mut style.visuals, p);
 }

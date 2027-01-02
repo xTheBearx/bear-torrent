@@ -34,6 +34,7 @@ mod help;
 mod keys;
 mod lifecycle;
 mod preferences;
+mod redraw;
 mod release;
 #[cfg(test)]
 mod review_regression;
@@ -44,6 +45,7 @@ mod status;
 mod tests;
 mod updates;
 mod view;
+mod wheel;
 
 use crate::background::Pending;
 use commands::{Appearance, Command, SystemAction};
@@ -130,8 +132,10 @@ impl Default for Look {
     }
 }
 
-/// The field that is to get the keyboard.
+/// Pending input and keyboard focus requests.
 struct Wants {
+    /// Wheel notches waiting for the next visible frame.
+    wheel_lines: f32,
     link: bool,
     filter: bool,
     /// What had the keyboard at the end of the last frame.
@@ -142,6 +146,7 @@ impl Wants {
     /// As at the start: the field for a link.
     fn link() -> Self {
         Self {
+            wheel_lines: 0.,
             link: true,
             filter: false,
             had: None,
@@ -221,6 +226,16 @@ impl Client {
 }
 
 impl eframe::App for Client {
+    fn raw_input_hook(
+        &mut self,
+        _: &egui::Context,
+        input: &mut egui::RawInput,
+    ) {
+        if self.page == Page::List && matches!(self.dialog, Dialog::None) {
+            self.wants.wheel_lines += wheel::take_lines(input);
+        }
+    }
+
     /// Runs even while the window is minimized.
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let (close, focused) = ctx.input(|i| {
@@ -254,6 +269,7 @@ impl eframe::App for Client {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        wheel::apply(ui.ctx(), &mut self.wants.wheel_lines);
         self.window(ui);
         self.keep_choice(frame);
         self.look.zoom = ui.ctx().zoom_factor();

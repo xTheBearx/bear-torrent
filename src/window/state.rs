@@ -15,7 +15,6 @@ fn teller(
             ));
             notify::show(news);
         }
-        ctx.request_repaint();
     }
 }
 
@@ -80,6 +79,9 @@ impl Client {
         let (engine, tell) = (self.engine.clone(), teller(ctx, &self.focused));
         if let Some(item) = self.item(id) {
             item.start(&engine, tell);
+            if let Some(task) = &item.task {
+                redraw::on_change(ctx, task.progress.clone());
+            }
         }
     }
 

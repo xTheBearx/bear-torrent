@@ -12,8 +12,9 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc},
 };
+use tokio::sync::watch;
 
 #[cfg(test)]
 use std::time::Duration;
@@ -46,7 +47,7 @@ struct Saved {
 pub struct Store {
     files: Files,
     requests: mpsc::Sender<Request>,
-    warning: Arc<Mutex<Option<String>>>,
+    warning: watch::Receiver<Option<String>>,
 }
 
 enum Change {
@@ -65,9 +66,8 @@ impl Store {
         fs::read_dir(&folder)?;
         let files = Files(folder);
         let (requests, incoming) = mpsc::channel();
-        let warning = Arc::new(Mutex::new(None));
+        let (status, warning) = watch::channel(None);
         let worker = files.clone();
-        let status = warning.clone();
         std::thread::Builder::new()
             .name("transfer list".into())
             .spawn(move || worker.write_list(incoming, status))?;
@@ -85,7 +85,12 @@ impl Store {
     }
 
     pub fn warning(&self) -> Option<String> {
-        self.warning.lock().unwrap().clone()
+        self.warning.borrow().clone()
+    }
+
+    /// Follow failures and successful retries without polling the writer.
+    pub fn warnings(&self) -> watch::Receiver<Option<String>> {
+        self.warning.clone()
     }
 
     /// A nonblocking barrier. The writer replies with the result for *this*

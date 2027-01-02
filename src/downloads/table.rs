@@ -2,6 +2,7 @@
 
 use super::{
     presentation::{part, percent, row_speed, state, state_color},
+    rows::Rows,
     title, Ask, Column, Offers, Table,
 };
 use crate::{
@@ -302,11 +303,11 @@ impl Table {
         items: &[Item],
         id: egui::Id,
     ) -> Option<Ask> {
-        let rows = self.order(items);
-        let ids: Vec<_> = rows.iter().map(|(id, _)| *id).collect();
+        let rows = Rows::new(self, items);
+        let ids = rows.ids();
         self.retain_visible(&ids);
         let (table, page) = self.handle_table(ui, id, &ids);
-        let (layout, body) = self.layout(ui, table.rect, rows.len() > page);
+        let (layout, body) = self.layout(ui, table.rect, ids.len() > page);
         let view = RowContext {
             layout,
             ids: &ids,
@@ -315,7 +316,7 @@ impl Table {
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(body));
         let ui = &mut inside;
         ui.spacing_mut().item_spacing.y = 0.;
-        if rows.is_empty() {
+        if ids.is_empty() {
             empty_message(ui, items.is_empty());
             return None;
         }
@@ -350,7 +351,7 @@ impl Table {
     fn render_rows(
         &mut self,
         ui: &mut Ui,
-        rows: &[(u64, Progress)],
+        rows: &Rows<'_>,
         view: &RowContext<'_>,
         height: f32,
     ) -> Option<Ask> {
@@ -358,11 +359,11 @@ impl Table {
         let area = self.scroll_area(ui, view.ids, height);
         let key = ui.scope_id().with("scrolled");
         let output =
-            area.show_rows(ui, DOWNLOAD_ROW, rows.len(), |ui, range| {
-                for (id, progress) in &rows[range] {
-                    let ask = self.row(ui, (*id, progress), view);
+            area.show_rows(ui, DOWNLOAD_ROW, view.ids.len(), |ui, range| {
+                rows.visit(range, |id, progress| {
+                    let ask = self.row(ui, (id, progress), view);
                     asked = asked.or(ask);
-                }
+                });
             });
         ui.data_mut(|d| d.insert_temp(key, output.state.clamped_offset().y));
         asked

@@ -54,6 +54,7 @@ impl Client {
         data: Option<PathBuf>,
         ctx: &egui::Context,
     ) {
+        redraw::on_change(ctx, self.engine.network());
         if let Some(directory) = data.as_ref() {
             diagnostics::start(directory.clone());
         }
@@ -69,6 +70,7 @@ impl Client {
         restored: Restored,
         ctx: &egui::Context,
     ) {
+        redraw::on_change(ctx, store.warnings());
         self.store = Some(store);
         self.items = restored.items;
         if let Some(error) = restored.first_error {
@@ -83,8 +85,7 @@ impl Client {
                 safety::clean(&format!("{error:#}"))
             ));
         }
-        // A link from launch or another window takes precedence over
-        // the list.
+        // Links from launch or another window take priority over the list.
         if !self.items.is_empty()
             && self.source.is_empty()
             && self.page == Page::Add

@@ -14,8 +14,10 @@ use librqbit::{
     api::TorrentIdOrHash, AddTorrent, AddTorrentOptions, AddTorrentResponse,
     TorrentStatsState as State,
 };
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 use tokio::sync::{mpsc, watch};
+
+const SAMPLE_PERIOD: Duration = Duration::from_millis(450);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum End {
@@ -25,7 +27,7 @@ pub(super) enum End {
 
 struct Download {
     handle: Arc<librqbit::ManagedTorrent>,
-    chosen: std::collections::HashSet<usize>,
+    chosen: HashSet<usize>,
     #[cfg(windows)]
     unmarked: Option<Vec<std::path::PathBuf>>,
 }
@@ -239,12 +241,17 @@ impl<'a> Worker<'a> {
         self.monitor(lease, &mut download).await
     }
 
-    async fn wait_for_tick(
+    // Verification must keep reporting until a pending pause takes effect.
+    // Start a fresh delay after resume to avoid a burst of missed samples.
+    async fn wait_for_update(
         &mut self,
-        ticks: &mut tokio::time::Interval,
+        state: State,
+        paused_change: impl std::future::Future<Output = ()>,
     ) -> bool {
         tokio::select! {
-            _ = ticks.tick() => {},
+            _ = paused_change, if matches!(state, State::Paused) => {},
+            _ = tokio::time::sleep(SAMPLE_PERIOD),
+                if !matches!(state, State::Paused) => {},
             cmd = self.commands.recv() => match cmd {
                 None => return false,
                 Some(Action::Pause) => self.paused = true,
@@ -260,7 +267,6 @@ impl<'a> Worker<'a> {
         lease: &Lease,
         download: &mut Download,
     ) -> Result<End> {
-        let mut ticks = tokio::time::interval(Duration::from_millis(450));
         loop {
             let stats = download.handle.stats();
             if let Some(error) = stats.error {
@@ -273,11 +279,15 @@ impl<'a> Worker<'a> {
 
             #[cfg(windows)]
             download.mark_downloads(stats.state).await?;
-            self.publish(&stats, download)?;
+            self.publish(&stats, &download.chosen)?;
             if stats.finished && !self.job.seed {
                 return Ok(End::Complete);
             }
-            if !self.wait_for_tick(&mut ticks).await {
+            // An in-flight disk error can still end a paused job.
+            let changed = async {
+                let _ = download.handle.wait_until_completed().await;
+            };
+            if !self.wait_for_update(stats.state, changed).await {
                 return Ok(End::Stopped);
             }
         }
@@ -286,12 +296,78 @@ impl<'a> Worker<'a> {
     fn publish(
         &self,
         stats: &librqbit::TorrentStats,
-        download: &Download,
+        chosen: &HashSet<usize>,
     ) -> Result<()> {
         // Do the per-file accounting outside the channel lock.
         let mut progress = self.updates.borrow().clone();
-        progress.update(stats, &download.chosen, self.paused, self.job.seed)?;
-        self.updates.send_replace(progress);
+        progress.update(stats, chosen, self.paused, self.job.seed)?;
+        if !self.updates.borrow().same_stats(&progress) {
+            self.updates.send_replace(progress);
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{list::Item, network::Choice, transfer::Phase};
+    use std::future::pending;
+    use tokio::time::timeout;
+
+    fn worker<'a>(
+        engine: &'a Engine,
+        updates: &'a watch::Sender<Progress>,
+    ) -> (Worker<'a>, mpsc::UnboundedSender<Action>) {
+        let (commands, rx) = mpsc::unbounded_channel();
+        let job = Item::fake(1, Phase::Paused, false).job;
+        (Worker::new(engine, job, rx, updates), commands)
+    }
+
+    #[tokio::test]
+    async fn confirmed_pause_waits_for_resume_or_disconnect() {
+        let engine = Engine::new(Default::default(), Choice::Any, true);
+        let (tx, _rx) = watch::channel(Progress::default());
+        let (mut transfer, commands) = worker(&engine, &tx);
+        transfer.paused = true;
+        let wait = transfer.wait_for_update(State::Paused, pending());
+        assert!(timeout(SAMPLE_PERIOD * 2, wait).await.is_err());
+        let failure = transfer.wait_for_update(State::Paused, async {});
+        assert!(timeout(Duration::from_secs(3), failure).await.unwrap());
+        assert!(transfer.paused);
+        commands.send(Action::Resume).unwrap();
+        let resumed = transfer.wait_for_update(State::Paused, pending());
+        assert!(timeout(Duration::from_secs(3), resumed).await.unwrap());
+        assert!(!transfer.paused);
+        drop(commands);
+        let stopped = transfer.wait_for_update(State::Paused, pending());
+        assert!(!timeout(Duration::from_secs(3), stopped).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn only_new_statistics_wake_observers() {
+        let engine = Engine::new(Default::default(), Choice::Any, true);
+        let (tx, mut rx) = watch::channel(Progress::default());
+        let (transfer, _commands) = worker(&engine, &tx);
+        let chosen = HashSet::from([0]);
+        let mut stats = librqbit::TorrentStats {
+            state: State::Live,
+            file_progress: vec![0, 0],
+            error: None,
+            progress_bytes: 0,
+            uploaded_bytes: 0,
+            total_bytes: 100,
+            finished: false,
+            live: Some(Default::default()),
+        };
+        transfer.publish(&stats, &chosen).unwrap();
+        assert_eq!(rx.borrow_and_update().activity, Activity::Downloading);
+        stats.file_progress[1] = 10;
+        transfer.publish(&stats, &chosen).unwrap();
+        assert!(!rx.has_changed().unwrap());
+        stats.file_progress[0] = 1;
+        transfer.publish(&stats, &chosen).unwrap();
+        assert!(rx.has_changed().unwrap());
+        assert_eq!(rx.borrow().bytes, 1);
     }
 }
