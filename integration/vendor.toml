@@ -5,7 +5,7 @@ version = "9.1.0"
 repository = "https://github.com/ikatson/rqbit"
 library_tests = false
 published_sha256 = "dcc5fe203a7f87474e4da6b1f93029c006aa50877faeedf1831b72a4ce2996a4"
-sha256 = "5bcae81705817157a2a8b142d2c1ca6a8d0288b6d62434f25cd658d6e7f24ae6"
+sha256 = "ca32d187d9de8801226787c042bd6076ce78a12dffbff795d9ff23bb3605490a"
 
 [librqbit-core]
 version = "9.1.0"

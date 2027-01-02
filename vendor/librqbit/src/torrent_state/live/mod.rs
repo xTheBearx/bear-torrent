@@ -40,6 +40,7 @@
 // > same order (peers one first, then the global one).
 
 mod disk_pace;
+mod request_window;
 pub mod peer;
 pub mod peers;
 pub mod stats;
@@ -227,7 +228,7 @@ impl TorrentStateLive {
         self.shared
             .options
             .peer_max_request_window
-            .unwrap_or(DEFAULT_PEER_REQUEST_WINDOW)
+            .unwrap_or(request_window::CEILING)
             .max(1)
     }
 
@@ -1012,18 +1013,17 @@ impl TorrentStateLive {
     }
 }
 
-const DEFAULT_PEER_REQUEST_WINDOW: usize = 128;
-
 struct PeerFlowControl {
     i_am_choked: bool,
-    request_window: usize,
+    // Bear Torrent patch.
+    requests: request_window::RequestWindow,
 }
 
 impl PeerFlowControl {
     fn new(max_request_window: usize) -> Self {
         Self {
             i_am_choked: true,
-            request_window: max_request_window,
+            requests: request_window::RequestWindow::new(max_request_window, Instant::now()),
         }
     }
 }
@@ -1314,14 +1314,10 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         if let Some(reqq) = hs.reqq.and_then(|reqq| usize::try_from(reqq).ok())
             && reqq > 0
         {
-            let request_window = reqq.min(self.state.max_request_window());
+            let limit = reqq.min(self.state.max_request_window());
             let mut flow = self.lock_flow_control("update request window");
-            if flow.request_window != request_window {
-                debug!(
-                    reqq,
-                    request_window, "updated peer request window from extended handshake"
-                );
-                flow.request_window = request_window;
+            if flow.requests.set_limit(limit) {
+                debug!(reqq, limit, "updated peer request window from extended handshake");
                 self.notify_request_slots_changed();
             }
         }
@@ -1958,6 +1954,15 @@ impl PeerHandler {
             return Ok(());
         }
 
+        // Bear Torrent patch.
+        if self
+            .lock_flow_control("block_arrived")
+            .requests
+            .block_arrived(Instant::now())
+        {
+            self.notify_request_slots_changed();
+        }
+
         // This one is used to calculate download speed.
         self.state
             .stats
@@ -2156,7 +2161,7 @@ impl PeerHandler {
     fn can_send_request(&self) -> bool {
         let (i_am_choked, request_window) = {
             let flow = self.lock_flow_control("can_send_request");
-            (flow.i_am_choked, flow.request_window)
+            (flow.i_am_choked, flow.requests.size())
         };
 
         if i_am_choked {

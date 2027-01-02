@@ -43,6 +43,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `integration/presentation.rs` | Check the exact decision used by the desktop renderer before a swap. |
 | `integration/previous-release.sh` | Download only the previous release fixtures pinned for this native runner. |
 | `integration/release.py` | Check version and download contracts before building or publishing. |
+| `integration/request_window.rs` | Runs the tests of one engine patch. |
 | `integration/test-linux-upgrade.sh` | Exercise installation, upgrade and removal in a disposable Linux container. |
 | `integration/test-linux.sh` | Exercise installation and removal in a temporary desktop profile. |
 | `integration/test-macos.rs` | Run on the main thread with `cargo test --test macos-open`. |

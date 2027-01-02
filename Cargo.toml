@@ -47,6 +47,10 @@ path = "integration/presentation.rs"
 name = "disk_pace"
 path = "integration/disk_pace.rs"
 
+[[test]]
+name = "request_window"
+path = "integration/request_window.rs"
+
 # AppKit's event loop has to be created on the process's main thread.
 [[test]]
 name = "macos-open"
