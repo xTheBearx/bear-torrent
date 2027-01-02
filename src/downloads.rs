@@ -3,6 +3,7 @@
 mod actions;
 mod details;
 mod presentation;
+mod rows;
 mod sort;
 mod table;
 

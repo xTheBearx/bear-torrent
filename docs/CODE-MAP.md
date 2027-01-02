@@ -77,6 +77,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `src/downloads/actions.rs` | Selection-wide commands. |
 | `src/downloads/details.rs` | The page for a single download. |
 | `src/downloads/presentation.rs` | Localized words and units stay on the window side of the transfer channel. |
+| `src/downloads/rows.rs` | Snapshot only the visible progress rows in the default download list. |
 | `src/downloads/sort.rs` | Stable, full-precision sorting independent of selection and layout. |
 | `src/downloads/table.rs` | Download table layout, painting and input handling. |
 | `src/downloads/table/header.rs` | The column titles, their widths, and the button that removes a row. |

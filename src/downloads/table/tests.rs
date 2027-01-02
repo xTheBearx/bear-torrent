@@ -4,6 +4,7 @@ use super::*;
 use crate::transfer::{Phase, Rates};
 use egui::{Event, PointerButton};
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 fn pointer_events(button: PointerButton, x: f32) -> [Event; 3] {
     let pos = egui::pos2(x, DOWNLOAD_ROW / 2.);
@@ -89,4 +90,126 @@ fn narrowing_the_window_keeps_names_visible_after_column_resizing() {
     let wide = Layout::new(1100., &preferred);
     assert_eq!(wide.shown, [0, 1, 2, 3, 4]);
     assert_eq!(wide.widths, [80., 300., 300., 100., REMOVE]);
+}
+
+fn named_item(id: u64, title: &str) -> Item {
+    let mut item = Item::fake(id, Phase::Paused, false);
+    let task = item.task.as_mut().unwrap();
+    let mut p = task.progress.borrow().clone();
+    p.title = title.into();
+    task.progress = tokio::sync::watch::channel(p).1;
+    item
+}
+
+fn check_slices(table: &Table, items: &[Item], ids: &[u64]) {
+    let rows = Rows::new(table, items);
+    assert_eq!(rows.ids(), ids);
+    let expected: Vec<_> = table
+        .order(items)
+        .into_iter()
+        .map(|(id, p)| (id, p.title))
+        .collect();
+    assert_eq!(expected.len(), ids.len());
+    // Include empty windows at both boundaries and interior scroll ranges.
+    for start in 0..=ids.len() {
+        for end in start..=ids.len() {
+            let mut seen = Vec::new();
+            rows.visit(start..end, |id, p| seen.push((id, p.title.clone())));
+            assert_eq!(seen, expected[start..end]);
+        }
+    }
+}
+
+#[test]
+fn visible_rows_match_selection_ids_and_full_order() {
+    let items = [
+        named_item(2, "B report"),
+        named_item(6, "A"),
+        named_item(13, "A report"),
+        named_item(27, "B report"),
+    ];
+    let mut table = Table::default();
+    check_slices(&table, &[], &[]);
+    check_slices(&table, &items, &[27, 13, 6, 2]);
+    table.filter = "  ".into();
+    assert!(matches!(Rows::new(&table, &items), Rows::NewestFirst(_)));
+    check_slices(&table, &items, &[27, 13, 6, 2]);
+    table.filter = " REPort ".into();
+    check_slices(&table, &items, &[27, 13, 2]);
+    table.sort_by(Column::Name);
+    check_slices(&table, &items, &[13, 27, 2]);
+    table.filter.clear();
+    check_slices(&table, &items, &[6, 13, 27, 2]);
+    table.filter = "missing".into();
+    check_slices(&table, &items, &[]);
+}
+
+fn hover_input(ms: u32, row: Option<f32>) -> egui::RawInput {
+    let moved =
+        row.map(|y| Event::PointerMoved(egui::pos2(30., y * DOWNLOAD_ROW)));
+    egui::RawInput {
+        time: Some(f64::from(ms) / 1000.),
+        events: moved.into_iter().collect(),
+        ..Default::default()
+    }
+}
+
+fn hover_frame(
+    ctx: &egui::Context,
+    table: &mut Table,
+    input: egui::RawInput,
+) -> (Duration, [bool; 3]) {
+    let ids = [2, 6, 13];
+    let items = ids.map(|id| Item::fake(id, Phase::Paused, false));
+    let layout = Layout::new(420., &table.widths);
+    let view = RowContext {
+        layout,
+        ids: &ids,
+        items: &items,
+    };
+    let mut widgets = [egui::Id::NULL; 3];
+    let output = ctx.run_ui(input, |ui| {
+        ui.set_width(420.);
+        ui.spacing_mut().item_spacing.y = 0.;
+        for (widget, item) in widgets.iter_mut().zip(&items) {
+            *widget = ui.scope_id().with(("row", item.id));
+            table.row(ui, (item.id, &item.progress()), &view);
+        }
+    });
+    let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    output.drop_without_applying_deltas();
+    (
+        delay,
+        widgets.map(|id| egui::Tooltip::was_tooltip_open_last_frame(ctx, id)),
+    )
+}
+
+#[test]
+fn moving_across_rows_schedules_one_delayed_tooltip() {
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut table = Table::default();
+    let mut frame =
+        |ms, row| hover_frame(&ctx, &mut table, hover_input(ms, row));
+    let none = [false; 3];
+    for (ms, row) in [(0, 0.5), (10, 1.5), (20, 2.5)] {
+        assert_eq!(frame(ms, Some(row)).1, none);
+    }
+    // Input gets a follow-up pass. Velocity remains nonzero after that,
+    // but tooltip timing must not keep requesting immediate frames.
+    for ms in (25..=50).step_by(5) {
+        let (delay, open) = frame(ms, None);
+        assert_eq!(open, none);
+        assert!(ctx.input(|i| i.pointer.is_moving()));
+        if ms >= 35 {
+            assert!(
+                delay > Duration::ZERO && delay <= Duration::from_millis(500)
+            );
+        }
+    }
+    assert_eq!(frame(490, None).1, none);
+    frame(570, None);
+    assert_eq!(frame(575, None).1, [false, false, true]);
+    frame(580, Some(4.5));
+    assert_eq!(frame(585, None).1, none);
 }
