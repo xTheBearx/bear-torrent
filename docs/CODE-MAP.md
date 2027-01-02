@@ -137,3 +137,5 @@ own descriptions. After adding, moving or redescribing a file, run
 | `src/window/updates/tests.rs` | Every stage of the dialog, without a connection. |
 | `src/window/view.rs` | Page rendering, menus, status and download review. |
 | `src/window/view/menus.rs` | Desktop navigation and application menu commands. |
+| `src/window/wheel.rs` | Apply discrete wheel notches without animating the download list. |
+| `src/window/wheel/tests.rs` | Verify discrete wheel distances, gesture routing and redraw deadlines. |

@@ -142,6 +142,9 @@ independently. A visible elapsed-time counter wakes at the next second.
 In the default newest-first list, only visible rows need a progress snapshot.
 Filtering and sorting still use the full list. Pointer movement resets the
 half-second tooltip delay. The toolkit checks the hovered row when it wakes.
+In Downloads, an ordinary vertical wheel notch moves the list by the
+configured line distance in one step. Fractional and precise gestures,
+horizontal input and modified wheel events keep their usual behavior.
 
 Before tagging, compare locked release builds with the same window size,
 graphics backend and private loopback peers. Record process CPU time, elapsed
@@ -153,6 +156,8 @@ time, frames presented and bytes transferred. Repeat at least three times.
 2. Move the pointer 40 times over two seconds across downloads in both a
    25-row and a 1,000-row history. Stop, scroll and change rows. Only the
    resting row should show its tooltip. Verify selection and sorting too.
+   Scroll 16 wheel notches in two seconds. Check the distance moved,
+   Ctrl-wheel zoom and that the list settles without a trail of redraws.
 3. Pause and resume a download, minimize and restore, then verify the file
    and the bytes read back from the seed. Test network loss and recovery
    with the chosen adapter. Check save failures and successful retries.
