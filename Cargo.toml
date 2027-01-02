@@ -39,6 +39,10 @@ winit = { version = "0.30", default-features = false }
 [build-dependencies]
 winresource = "0.1"
 
+[[test]]
+name = "presentation"
+path = "integration/presentation.rs"
+
 # AppKit's event loop has to be created on the process's main thread.
 [[test]]
 name = "macos-open"
@@ -48,6 +52,8 @@ harness = false
 # Small fixes to librqbit 9.1.0's own crates, marked "Bear Torrent patch" in the
 # source. Remove each one when a librqbit release makes it unnecessary.
 [patch.crates-io]
+# Compare completed Glow frames before drawing them. See DEVELOPMENT.md.
+eframe = { path = "vendor/eframe" }
 # Replaces the unmaintained chrono with std.
 librqbit-dht = { path = "vendor/librqbit-dht" }
 # Rejects torrents whose sizes crash the parser or wrap around, and reads v2 torrents.

@@ -9,6 +9,7 @@ own descriptions. After adding, moving or redescribing a file, run
 
 | Task | Start at |
 |---|---|
+| Pointer redraws and native window recovery | `vendor/eframe/src/native/present.rs`, `vendor/eframe/src/native/glow_integration.rs`, `integration/presentation.rs` |
 | Add or change a command, menu entry or key | `src/window/commands.rs`, `src/window/view/menus.rs` |
 | Change what Pause, Resume or Remove offer | `src/downloads/actions.rs` (`Offers`, `can_pause`) |
 | Change the download table, sorting or selection | `src/downloads.rs`, `src/downloads/table.rs`, `src/downloads/sort.rs` |
@@ -38,6 +39,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `integration/code_map.py` | Write the list of source files at the end of docs/CODE-MAP.md. |
 | `integration/install.ps1` | Install Bear Torrent and register Windows handlers for the current user. |
 | `integration/install.sh` | Install Bear Torrent and register desktop handlers for the current user. |
+| `integration/presentation.rs` | Check the exact decision used by the desktop renderer before a swap. |
 | `integration/previous-release.sh` | Download only the previous release fixtures pinned for this native runner. |
 | `integration/release.py` | Check version and download contracts before building or publishing. |
 | `integration/test-linux-upgrade.sh` | Exercise installation, upgrade and removal in a disposable Linux container. |
@@ -82,6 +84,7 @@ own descriptions. After adding, moving or redescribing a file, run
 | `src/downloads/table.rs` | Download table layout, painting and input handling. |
 | `src/downloads/table/header.rs` | The column titles, their widths, and the button that removes a row. |
 | `src/downloads/table/tests.rs` | Download selection, layout and display regressions. |
+| `src/downloads/table/tests/pointer.rs` | Check which row lights up and owns the remove button after movement. |
 | `src/engine.rs` | One torrent engine for every transfer. |
 | `src/help.rs` | The help text, read from `docs/HELP.md`: topics made of a few kinds of block. |
 | `src/instance.rs` | Keeps one window. |

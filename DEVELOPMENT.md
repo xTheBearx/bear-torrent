@@ -117,7 +117,7 @@ Install Python 3.11 or later and the Rust components with `rustup component add 
 python3 integration/check.py
 ```
 
-The command checks all seven local dependencies, runs the Python regressions, checks that the code map and
+The command checks all eight local dependencies, runs the Python regressions, checks that the code map and
 `THIRD-PARTY.txt` are current, verifies Rust formatting, runs Clippy with warnings as errors, then runs the locked Rust tests, three library suites and the desktop checks for the host. With the dependencies cached, use `python3 integration/check.py --offline`. A failed step returns a nonzero exit status. Browser handoff still needs a manual check.
 
 To isolate a Rust failure, run the relevant step directly.
@@ -146,6 +146,26 @@ In Downloads, an ordinary vertical wheel notch moves the list by the
 configured line distance in one step. Fractional and precise gestures,
 horizontal input and modified wheel events keep their usual behavior.
 
+The desktop opts into a local [eframe patch](vendor/eframe/src/native/present.rs).
+The UI still handles every input, updates the system cursor, processes worker
+results and runs the two passes egui schedules after motion. When the pointer
+moves with no buttons held, the renderer compares the final drawing commands
+with the last successful presentation. It skips clearing, drawing and swapping
+only when the meshes, clipping, draw order, surface size, scale and background
+agree. The same rule applies to the two follow-up passes. The renderer retains
+one frame of geometry up to 4 MiB. It never copies the window pixels.
+
+Changes to textures, button events, dragging, wheel input and changes to the
+window require a fresh draw. Screenshots, multiple windows, custom paint
+callbacks and external textures also bypass reuse. Keep direct OpenGL drawing
+disabled while using this optimization. Run `cargo test --locked --test presentation`
+to check the decision with synthetic frames.
+
+On X11, the renderer waits until the end of the current input batch for
+passive motion. This lets a simultaneous Expose event force a fresh draw.
+Cover and uncover the window during a pointer sweep and verify that the
+entire exposed area repaints.
+
 Before tagging, compare locked release builds with the same window size,
 graphics backend and private loopback peers. Record process CPU time, elapsed
 time, frames presented and bytes transferred. Repeat at least three times.
@@ -161,6 +181,12 @@ time, frames presented and bytes transferred. Repeat at least three times.
 3. Pause and resume a download, minimize and restore, then verify the file
    and the bytes read back from the seed. Test network loss and recovery
    with the chosen adapter. Check save failures and successful retries.
+4. Repeat the 40 moves within a single row of each list. Sample for
+   another 250 ms. Only visible changes such as entering the row should
+   present frames. Check the delayed tooltip, move to another row and
+   click immediately. Cross toolbar buttons, resize, cover and uncover
+   the window, then minimize and restore it. Confirm the next keyboard
+   command works and the current list is visible.
 
 ### Desktop integration
 
@@ -184,7 +210,7 @@ The [dependency check](.github/workflows/security.yml) runs on Mondays and can a
 python3 integration/check-dependencies.py
 ```
 
-Follow the [patch maintenance guide](docs/VENDOR.md) for the seven crates in [vendor/](vendor/). It lists the upstream versions, the behavior each patch preserves, the tests to run and when an override can be removed. Run `python3 integration/vendor.py` for the offline inventory check alone. Use `python3 integration/vendor.py diff PATH --stat` to compare a local copy with the corresponding unpacked upstream crate.
+Follow the [patch maintenance guide](docs/VENDOR.md) for the eight crates in [vendor/](vendor/). It lists the upstream versions, the behavior each patch preserves, the tests to run and when an override can be removed. Run `python3 integration/vendor.py` for the offline inventory check alone. Use `python3 integration/vendor.py diff PATH --stat` to compare a local copy with the corresponding unpacked upstream crate.
 
 Continuous integration runs this command on every push to `main` and every pull request. It cannot run the
 Bear source checker, which is in a private repository, so run it with `--bear-design` before merging.

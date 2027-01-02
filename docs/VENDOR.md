@@ -1,6 +1,6 @@
-# Maintaining the torrent engine patches
+# Maintaining the desktop and torrent engine patches
 
-Bear Torrent uses local Cargo overrides for seven published crates. Prefer removing an
+Bear Torrent uses local Cargo overrides for eight published crates. Prefer removing an
 override once the upstream version provides the behavior that the application needs.
 Until then, keep each change small, identify it with a `Bear Torrent patch` comment and
 test it from the application where possible. Application tests survive removal of a fork.
@@ -17,9 +17,17 @@ the registry before recording a new baseline.
 
 The published crates identify their source revisions in `.cargo_vcs_info.json`.
 The five 9.1.0 crates share [rqbit 4309d38](https://github.com/ikatson/rqbit/tree/4309d38769ef93f6ee4f01a1ab147009a197fa8f).
-The other two use [dualstack-sockets e2f221c](https://github.com/ikatson/librqbit-dualstack-sockets/tree/e2f221ca745c25c7790abb593ed260ce5a499fa1)
+Two more engine crates use [dualstack-sockets e2f221c](https://github.com/ikatson/librqbit-dualstack-sockets/tree/e2f221ca745c25c7790abb593ed260ce5a499fa1)
 and [µTP c26f57b](https://github.com/ikatson/librqbit-utp/tree/c26f57b2debbe35ed0ace1ad419de529f7a5bf95).
 Review the core, peer protocol and engine together when updating BitTorrent v2 support.
+
+The desktop uses [eframe 0.38.1](https://github.com/emilk/egui/tree/4c9460b644b27168d16fdadf646f4390aab2250f/crates/eframe).
+Keep the published manifest, sources, icon and README with the upstream
+[MIT notice](../vendor/eframe/LICENSE). Cargo's local extraction marker,
+VCS metadata, original workspace manifest and standalone lockfile are omitted.
+Review changes in `epi.rs` and `src/native/` alongside the identical patch in
+Bear PDF. The locked application tests exercise the presentation decision
+directly without eframe's own development dependencies.
 
 The patches are maintained locally. For upstream contributions, first separate the
 small µTP dependency change and the DHT timestamp change from application-specific
@@ -29,6 +37,7 @@ those overrides. Keep the existing behavior tested throughout the transition.
 
 | Published crate | Local changes | Verification and retirement criteria |
 | --- | --- | --- |
+| [eframe 0.38.1](https://crates.io/crates/eframe/0.38.1) | Skips redundant Glow presentations during passive pointer movement. | Run `cargo test --locked --test presentation`, the row interaction tests and the CPU and redraw checks in the developer guide. Remove the override and opt-in when upstream skips identical frames and preserves native window recovery. |
 | [librqbit 9.1.0](https://crates.io/crates/librqbit/9.1.0) | Adds v2 metadata exchange, piece verification and seeding. Omits unused services and their dependencies. | Run the app's `v2_torrents_are_downloaded_repaired_and_shared`, `hybrid_torrents_are_used_as_v1` and `loopback_transfer` tests. Remove when upstream supports these paths and optional services can stay disabled. |
 | [librqbit-core 9.1.0](https://crates.io/crates/librqbit-core/9.1.0) | Checks torrent lengths and IDs and reads v2 file trees, piece layers and padding. | Run the library tests and the app's v2 and hybrid fixtures. Retire when upstream preserves checked sizes, rejects invalid metadata and reports the same file boundaries and lengths. |
 | [librqbit-peer-protocol 9.1.0](https://crates.io/crates/librqbit-peer-protocol/9.1.0) | Adds BEP 52 messages and allows their headers and payloads to fit in the read buffer. | Run `test_hash_messages` and the app's `v2_piece_hashes_come_in_parts`. Retire when the upstream codec and buffer support the full message range. |
@@ -57,7 +66,7 @@ the locked application tests, selected library tests and the host desktop checks
 `--offline` if Cargo's dependencies are already cached. See
 [the developer guide](../DEVELOPMENT.md) for the platform requirements.
 
-The build compiles all seven overrides. The locked library test list covers core,
+The build compiles all eight overrides. The locked library test list covers core,
 peer protocol and tracker communications. The Python regressions also check the
 resolved µTP ring buffer and the absence of a direct DHT dependency on `chrono`.
 Keep the existing dependency check separate since it needs a network.
